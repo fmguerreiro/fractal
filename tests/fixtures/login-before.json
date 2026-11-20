@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "caseSensitive": false,
+  "roots": [{ "id": "app", "path": "src" }],
+  "files": [
+    { "id": "login", "path": "src/Login.py", "root": "app", "placement": "fixed" },
+    { "id": "home", "path": "src/Home.py", "root": "app", "placement": "fixed" },
+    { "id": "form", "path": "src/Form.py", "root": "app", "placement": "private" },
+    { "id": "modal", "path": "src/Modal.py", "root": "app", "placement": "private" },
+    { "id": "button", "path": "src/Button.py", "root": "app", "placement": "shareable" }
+  ],
+  "edges": [
+    { "from": "login", "to": "form", "kind": "import", "resolved": true, "rewriteable": true },
+    { "from": "form", "to": "modal", "kind": "import", "resolved": true, "rewriteable": true },
+    { "from": "form", "to": "button", "kind": "import", "resolved": true, "rewriteable": true },
+    { "from": "home", "to": "button", "kind": "import", "resolved": true, "rewriteable": true }
+  ]
+}

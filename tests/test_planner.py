@@ -1,0 +1,262 @@
+import copy
+import json
+import unittest
+from pathlib import Path
+
+from fractal_planner import plan
+
+
+EXAMPLE = Path(__file__).resolve().parent / "fixtures/login-before.json"
+
+
+def graph(files, edges, roots=None, case_sensitive=True):
+    return {
+        "schemaVersion": 1,
+        "caseSensitive": case_sensitive,
+        "roots": roots or [{"id": "app", "path": "src"}],
+        "files": [
+            {"id": id, "path": path, "root": root, "placement": placement}
+            for id, path, root, placement in files
+        ],
+        "edges": [
+            {
+                "from": consumer,
+                "to": dependency,
+                "kind": "import",
+                "resolved": resolved,
+                "rewriteable": rewriteable,
+            }
+            for consumer, dependency, resolved, rewriteable in edges
+        ],
+    }
+
+
+def moves(result):
+    return {move["id"]: move["to"] for move in result["moves"]}
+
+
+def pinned(result):
+    return {entry["id"]: entry["reason"] for entry in result["pinned"]}
+
+
+class PlacementTests(unittest.TestCase):
+    def test_private_and_shared_follow_final_consumer_locations(self):
+        sample = json.loads(EXAMPLE.read_text())
+        result = plan(sample)
+        self.assertEqual(
+            moves(result),
+            {
+                "form": "src/login/Form.py",
+                "modal": "src/login/form/Modal.py",
+                "button": "src/shared/Button.py",
+            },
+        )
+        self.assertEqual(set(pinned(result)), {"login", "home"})
+
+        sample["files"].reverse()
+        sample["edges"].reverse()
+        self.assertEqual(plan(sample), result)
+
+        updated = copy.deepcopy(sample)
+        for file in updated["files"]:
+            file["path"] = moves(result).get(file["id"], file["path"])
+        self.assertEqual(plan(updated)["moves"], [])
+
+    def test_shared_parent_uses_consumer_destinations_not_original_paths(self):
+        sample = graph(
+            [
+                ("app", "src/App.py", "app", "fixed"),
+                ("left", "src/Left.py", "app", "private"),
+                ("right", "src/Right.py", "app", "private"),
+                ("util", "src/Util.py", "app", "shareable"),
+            ],
+            [
+                ("app", "left", True, True),
+                ("app", "right", True, True),
+                ("left", "util", True, True),
+                ("right", "util", True, True),
+            ],
+        )
+        self.assertEqual(
+            moves(plan(sample)),
+            {
+                "left": "src/app/Left.py",
+                "right": "src/app/Right.py",
+                "util": "src/app/shared/Util.py",
+            },
+        )
+
+    def test_cycle_members_pinned_but_their_dependencies_still_move(self):
+        sample = graph(
+            [
+                ("entry", "src/Entry.py", "app", "fixed"),
+                ("a", "src/A.py", "app", "private"),
+                ("b", "src/B.py", "app", "private"),
+                ("leaf", "src/Leaf.py", "app", "private"),
+            ],
+            [
+                ("entry", "a", True, True),
+                ("a", "b", True, True),
+                ("b", "a", True, True),
+                ("b", "leaf", True, True),
+            ],
+        )
+        result = plan(sample)
+        self.assertEqual(moves(result), {"leaf": "src/b/Leaf.py"})
+        self.assertEqual(pinned(result)["a"], "dependency cycle")
+        self.assertEqual(pinned(result)["b"], "dependency cycle")
+
+    def test_self_loop_is_pinned_without_hiding_other_dependencies(self):
+        sample = graph(
+            [
+                ("self", "src/Self.py", "app", "private"),
+                ("child", "src/Child.py", "app", "private"),
+            ],
+            [("self", "self", True, True), ("self", "child", True, True)],
+        )
+        result = plan(sample)
+        self.assertEqual(pinned(result)["self"], "dependency cycle")
+        self.assertEqual(moves(result), {"child": "src/self/Child.py"})
+
+    def test_collision_pins_candidate_and_recomputes_its_dependents(self):
+        sample = graph(
+            [
+                ("entry", "src/Login.py", "app", "fixed"),
+                ("a", "src/A.py", "app", "private"),
+                ("occupied", "src/login/A.py", "app", "fixed"),
+                ("leaf", "src/Leaf.py", "app", "private"),
+            ],
+            [("entry", "a", True, True), ("a", "leaf", True, True)],
+        )
+        result = plan(sample)
+        self.assertEqual(moves(result), {"leaf": "src/a/Leaf.py"})
+        self.assertEqual(pinned(result)["a"], "destination collision")
+
+    def test_two_candidates_for_same_destination_are_both_pinned(self):
+        sample = graph(
+            [
+                ("entry", "src/Entry.py", "app", "fixed"),
+                ("first", "src/one/Helper.py", "app", "private"),
+                ("second", "src/two/Helper.py", "app", "private"),
+            ],
+            [("entry", "first", True, True), ("entry", "second", True, True)],
+        )
+        result = plan(sample)
+        self.assertEqual(result["moves"], [])
+        self.assertEqual(pinned(result)["first"], "destination collision")
+        self.assertEqual(pinned(result)["second"], "destination collision")
+
+    def test_file_cannot_become_a_directory(self):
+        sample = graph(
+            [
+                ("entry", "src/Login.py", "app", "fixed"),
+                ("occupied", "src/login", "app", "fixed"),
+                ("child", "src/Child.py", "app", "private"),
+            ],
+            [("entry", "child", True, True)],
+        )
+        result = plan(sample)
+        self.assertEqual(result["moves"], [])
+        self.assertEqual(pinned(result)["child"], "destination collision")
+
+    def test_unknown_target_blocks_all_moves(self):
+        sample = graph(
+            [
+                ("entry", "src/Entry.py", "app", "fixed"),
+                ("child", "src/Child.py", "app", "private"),
+            ],
+            [("entry", "child", True, True), ("entry", None, False, False)],
+        )
+        result = plan(sample)
+        self.assertEqual(result["moves"], [])
+        self.assertEqual(
+            pinned(result)["child"], "unknown dependency target; cannot safely move files"
+        )
+
+    def test_known_unresolved_or_nonrewriteable_edge_pins_endpoints(self):
+        for resolved, rewriteable in [(False, False), (True, False)]:
+            with self.subTest(resolved=resolved):
+                sample = graph(
+                    [
+                        ("entry", "src/Entry.py", "app", "fixed"),
+                        ("unsafe", "src/Unsafe.py", "app", "private"),
+                        ("other", "src/Other.py", "app", "private"),
+                    ],
+                    [
+                        ("entry", "unsafe", resolved, rewriteable),
+                        ("entry", "other", True, True),
+                    ],
+                )
+                result = plan(sample)
+                self.assertEqual(moves(result), {"other": "src/entry/Other.py"})
+                self.assertIn("unsafe", pinned(result))
+
+    def test_cross_root_dependency_cannot_hoist_into_another_root(self):
+        sample = graph(
+            [
+                ("page", "src/pages/Page.py", "pages", "fixed"),
+                ("lib", "src/lib/Lib.py", "lib", "fixed"),
+                ("helper", "src/lib/Helper.py", "lib", "shareable"),
+            ],
+            [("page", "helper", True, True), ("lib", "helper", True, True)],
+            roots=[
+                {"id": "pages", "path": "src/pages"},
+                {"id": "lib", "path": "src/lib"},
+            ],
+        )
+        result = plan(sample)
+        self.assertEqual(result["moves"], [])
+        self.assertEqual(pinned(result)["helper"], "consumers cross root boundaries")
+
+    def test_shared_mode_does_not_infer_shared_ownership_from_one_consumer(self):
+        sample = graph(
+            [
+                ("entry", "src/Entry.py", "app", "fixed"),
+                ("shared", "src/Shared.py", "app", "shareable"),
+            ],
+            [("entry", "shared", True, True)],
+        )
+        self.assertEqual(plan(sample)["moves"], [])
+
+    def test_case_insensitive_collisions_pin_moves(self):
+        sample = graph(
+            [
+                ("entry", "src/Login.py", "app", "fixed"),
+                ("child", "src/Child.py", "app", "private"),
+                ("occupied", "src/LOGIN/child.py", "app", "fixed"),
+            ],
+            [("entry", "child", True, True)],
+            case_sensitive=False,
+        )
+        self.assertEqual(moves(plan(sample)), {})
+        self.assertEqual(pinned(plan(sample))["child"], "destination collision")
+
+    def test_invalid_paths_and_ambiguous_roots_are_rejected(self):
+        sample = graph([("a", "src/../unsafe.py", "app", "fixed")], [])
+        with self.assertRaisesRegex(ValueError, "normalized"):
+            plan(sample)
+
+        sample = graph([("a", "src/A.py", "app", "fixed")], [])
+        sample["files"].append(dict(sample["files"][0], id="duplicate"))
+        with self.assertRaisesRegex(ValueError, "duplicate file path"):
+            plan(sample)
+
+        sample = graph(
+            [("a", "src/A.py", "app", "fixed")],
+            [],
+            roots=[{"id": "app", "path": "src"}, {"id": "nested", "path": "src/lib"}],
+        )
+        with self.assertRaisesRegex(ValueError, "roots overlap"):
+            plan(sample)
+
+        sample = graph(
+            [("a", "src/A.py", "app", "fixed")],
+            [("a", "a", True, True)],
+        )
+        sample["edges"][0]["kind"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "edge kind"):
+            plan(sample)
+
+
+if __name__ == "__main__":
+    unittest.main()

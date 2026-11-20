@@ -1,0 +1,348 @@
+"""Plan a fractal file layout from an explicitly owned dependency graph."""
+
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+
+@dataclass(frozen=True)
+class File:
+    id: str
+    path: PurePosixPath
+    root: str
+    placement: str
+
+
+@dataclass(frozen=True)
+class Edge:
+    consumer: str
+    dependency: str | None
+    kind: str
+    resolved: bool
+    rewriteable: bool
+
+
+def _object(value: Any, name: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be an object")
+    return value
+
+
+def _items(value: Any, name: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ValueError(f"{name} must be an array")
+    return [_object(item, f"{name}[{i}]") for i, item in enumerate(value)]
+
+
+def _string(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a nonempty string")
+    return value
+
+
+def _path(value: Any, name: str) -> PurePosixPath:
+    text = _string(value, name)
+    if (
+        text.startswith("/")
+        or "\\" in text
+        or any(part in ("", ".", "..") for part in text.split("/"))
+    ):
+        raise ValueError(f"{name} must be a normalized, relative POSIX path")
+    return PurePosixPath(text)
+
+
+def _key(path: PurePosixPath, case_sensitive: bool) -> tuple[str, ...]:
+    parts = path.parts
+    return parts if case_sensitive else tuple(part.casefold() for part in parts)
+
+
+def _within(path: PurePosixPath, root: PurePosixPath, case_sensitive: bool) -> bool:
+    return _key(path, case_sensitive)[: len(root.parts)] == _key(root, case_sensitive)
+
+
+def _common_parent(paths: list[PurePosixPath], case_sensitive: bool) -> PurePosixPath:
+    parts = list(paths[0].parts)
+    for path in paths[1:]:
+        other = path.parts
+        count = 0
+        while count < min(len(parts), len(other)):
+            left, right = parts[count], other[count]
+            if (left if case_sensitive else left.casefold()) != (
+                right if case_sensitive else right.casefold()
+            ):
+                break
+            count += 1
+        parts = parts[:count]
+    return PurePosixPath(*parts)
+
+
+def _cycles(files: dict[str, File], edges: list[Edge]) -> set[str]:
+    """Iterative Kosaraju: pin exactly cyclic members, not their dependencies."""
+    outgoing = {id: set() for id in files}
+    incoming = {id: set() for id in files}
+    for edge in edges:
+        if edge.resolved and edge.dependency is not None:
+            outgoing[edge.consumer].add(edge.dependency)
+            incoming[edge.dependency].add(edge.consumer)
+
+    seen: set[str] = set()
+    finish: list[str] = []
+    for start in sorted(files):
+        if start in seen:
+            continue
+        seen.add(start)
+        stack = [(start, iter(sorted(outgoing[start])))]
+        while stack:
+            node, neighbors = stack[-1]
+            neighbor = next(neighbors, None)
+            if neighbor is None:
+                finish.append(node)
+                stack.pop()
+            elif neighbor not in seen:
+                seen.add(neighbor)
+                stack.append((neighbor, iter(sorted(outgoing[neighbor]))))
+
+    seen.clear()
+    cyclic: set[str] = set()
+    for start in reversed(finish):
+        if start in seen:
+            continue
+        component = set()
+        stack = [start]
+        seen.add(start)
+        while stack:
+            node = stack.pop()
+            component.add(node)
+            for neighbor in sorted(incoming[node]):
+                if neighbor not in seen:
+                    seen.add(neighbor)
+                    stack.append(neighbor)
+        if len(component) > 1 or start in outgoing[start]:
+            cyclic.update(component)
+    return cyclic
+
+
+def _ordered(files: dict[str, File], edges: list[Edge], pinned: set[str]) -> list[str]:
+    outgoing = {id: set() for id in files}
+    indegree = {id: 0 for id in files}
+    for edge in edges:
+        target = edge.dependency
+        if not edge.resolved or target is None or (edge.consumer in pinned and target in pinned):
+            continue
+        if target not in outgoing[edge.consumer]:
+            outgoing[edge.consumer].add(target)
+            indegree[target] += 1
+    ready = [id for id, degree in indegree.items() if degree == 0]
+    heapq.heapify(ready)
+    order = []
+    while ready:
+        id = heapq.heappop(ready)
+        order.append(id)
+        for target in sorted(outgoing[id]):
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                heapq.heappush(ready, target)
+    if len(order) != len(files):
+        raise ValueError("dependency cycle remains after pinning")
+    return order
+
+
+def _conflicts(paths: dict[str, PurePosixPath], case_sensitive: bool) -> set[str]:
+    """Detect duplicate destinations and files used as directories."""
+    owners: dict[tuple[str, ...], str] = {}
+    conflicts: set[str] = set()
+    for id in sorted(paths):
+        key = _key(paths[id], case_sensitive)
+        if key in owners:
+            conflicts.update((owners[key], id))
+        else:
+            owners[key] = id
+    for id, path in paths.items():
+        key = _key(path, case_sensitive)
+        for length in range(1, len(key)):
+            if key[:length] in owners:
+                conflicts.update((owners[key[:length]], id))
+    return conflicts
+
+
+def plan(data: Any) -> dict[str, Any]:
+    graph = _object(data, "graph")
+    if type(graph.get("schemaVersion")) is not int or graph["schemaVersion"] != 1:
+        raise ValueError("schemaVersion must be 1")
+    case_sensitive = graph.get("caseSensitive")
+    if type(case_sensitive) is not bool:
+        raise ValueError("caseSensitive must be a boolean")
+
+    roots: dict[str, PurePosixPath] = {}
+    for item in _items(graph.get("roots"), "roots"):
+        id = _string(item.get("id"), "root id")
+        if id in roots:
+            raise ValueError(f"duplicate root id: {id}")
+        roots[id] = _path(item.get("path"), f"root {id} path")
+    if not roots:
+        raise ValueError("at least one root is required")
+    for id, path in roots.items():
+        for other, other_path in roots.items():
+            if id != other and _within(path, other_path, case_sensitive):
+                raise ValueError(f"roots overlap: {id}, {other}")
+
+    files: dict[str, File] = {}
+    original_paths: set[tuple[str, ...]] = set()
+    for item in _items(graph.get("files"), "files"):
+        id = _string(item.get("id"), "file id")
+        if id in files:
+            raise ValueError(f"duplicate file id: {id}")
+        path = _path(item.get("path"), f"file {id} path")
+        key = _key(path, case_sensitive)
+        if key in original_paths:
+            raise ValueError(f"duplicate file path: {path}")
+        original_paths.add(key)
+        root = _string(item.get("root"), f"file {id} root")
+        if root not in roots or not _within(path, roots[root], case_sensitive):
+            raise ValueError(f"file {id} must lie within its declared root")
+        placement = item.get("placement")
+        if placement not in ("fixed", "private", "shareable"):
+            raise ValueError(f"file {id} placement must be fixed, private, or shareable")
+        files[id] = File(id, path, root, placement)
+    initial = {id: file.path for id, file in files.items()}
+    if _conflicts(initial, case_sensitive):
+        raise ValueError("input has a file occupying another file's directory")
+
+    edges: list[Edge] = []
+    consumers = {id: set() for id in files}
+    reasons: dict[str, str] = {
+        id: "fixed by policy" for id, file in files.items() if file.placement == "fixed"
+    }
+    unknown_target = False
+    for item in _items(graph.get("edges"), "edges"):
+        source = _string(item.get("from"), "edge from")
+        target = item.get("to")
+        if source not in files or (target is not None and target not in files):
+            raise ValueError(f"edge has unknown file id: {source} -> {target}")
+        kind = _string(item.get("kind"), "edge kind")
+        if kind not in ("import", "resource", "build", "runtime"):
+            raise ValueError("edge kind must be import, resource, build, or runtime")
+        resolved, rewriteable = item.get("resolved"), item.get("rewriteable")
+        if type(resolved) is not bool or type(rewriteable) is not bool:
+            raise ValueError("edge resolved and rewriteable must be booleans")
+        if resolved and target is None:
+            raise ValueError("resolved edge must name a dependency")
+        edges.append(Edge(source, target, kind, resolved, rewriteable))
+        if target is None:
+            unknown_target = True
+            reasons[source] = "unresolved reference"
+        else:
+            consumers[target].add(source)
+            if not resolved:
+                reasons[source] = "unresolved reference"
+                reasons[target] = "unresolved reference"
+            elif not rewriteable:
+                reasons[source] = "reference cannot be rewritten"
+                reasons[target] = "reference cannot be rewritten"
+            elif files[source].root != files[target].root:
+                reasons[target] = "consumers cross root boundaries"
+
+    if unknown_target:
+        for id in files:
+            reasons[id] = "unknown dependency target; cannot safely move files"
+    for id in _cycles(files, edges):
+        reasons[id] = "dependency cycle"
+    for id, file in files.items():
+        if id in reasons:
+            continue
+        users = consumers[id]
+        if not users:
+            reasons[id] = "no known consumer"
+        elif file.placement == "private" and len(users) != 1:
+            reasons[id] = "private file has multiple consumers"
+        elif file.placement == "shareable" and len(users) < 2:
+            reasons[id] = "shareable file needs multiple consumers"
+        elif any(files[user].root != file.root for user in users):
+            reasons[id] = "consumers cross root boundaries"
+
+    while True:
+        pinned = set(reasons)
+        order = _ordered(files, edges, pinned)
+        destinations: dict[str, PurePosixPath] = {}
+        for id in order:
+            file = files[id]
+            if id in pinned:
+                destinations[id] = file.path
+                continue
+            users = sorted(consumers[id])
+            if file.placement == "private":
+                consumer = destinations[users[0]]
+                stem = consumer.name.rsplit(".", 1)[0]
+                folder = stem[:1].lower() + stem[1:]
+                destination = consumer.parent / folder / file.path.name
+            else:
+                common = _common_parent(
+                    [destinations[user].parent for user in users], case_sensitive
+                )
+                destination = common / "shared" / file.path.name
+            if not _within(destination, roots[file.root], case_sensitive):
+                reasons[id] = "destination escapes root"
+                destinations[id] = file.path
+            else:
+                destinations[id] = destination
+        conflicts = _conflicts(destinations, case_sensitive)
+        new_pins = {id for id in conflicts if id not in reasons}
+        if not new_pins and len(pinned) == len(reasons):
+            break
+        for id in new_pins:
+            reasons[id] = "destination collision"
+
+    return {
+        "moves": [
+            {
+                "id": id,
+                "from": str(files[id].path),
+                "to": str(destinations[id]),
+                "reason": "sole consumer" if files[id].placement == "private" else "shared consumers",
+            }
+            for id in sorted(files)
+            if destinations[id] != files[id].path
+        ],
+        "pinned": [
+            {"id": id, "reason": reasons[id]}
+            for id in sorted(reasons)
+        ],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Plan file placement, or apply checked Python moves and import rewrites."
+    )
+    parser.add_argument("graph", help="Graph JSON path, or - for standard input in plan mode")
+    parser.add_argument("--apply", action="store_true", help="Move Python files and update graph JSON")
+    args = parser.parse_args(argv)
+    try:
+        if args.graph == "-":
+            if args.apply:
+                raise ValueError("--apply requires a graph file, not standard input")
+            data = json.load(sys.stdin)
+        else:
+            with open(args.graph, encoding="utf-8") as source:
+                data = json.load(source)
+        if args.apply:
+            from python_apply import apply
+
+            result = apply(data, Path.cwd(), Path(args.graph))
+        else:
+            result = plan(data)
+        print(json.dumps(result, indent=2))
+    except (ValueError, OSError, SyntaxError) as error:
+        print(f"fractal-planner: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
