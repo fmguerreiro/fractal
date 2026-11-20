@@ -62,6 +62,39 @@ class PlacementTests(unittest.TestCase):
             file["path"] = moves(result).get(file["id"], file["path"])
         self.assertEqual(plan(updated)["moves"], [])
 
+    def test_test_import_does_not_own_dependency_but_remains_a_reference(self):
+        sample = graph(
+            [
+                ("screen", "src/Screen.py", "app", "fixed"),
+                ("helper", "src/Helper.py", "app", "private"),
+                ("test", "tests/test_helper.py", "tests", "fixed"),
+            ],
+            [
+                ("screen", "helper", True, True),
+                ("test", "helper", True, True),
+            ],
+            roots=[{"id": "app", "path": "src"}, {"id": "tests", "path": "tests"}],
+        )
+        sample["edges"][1]["ownership"] = False
+        self.assertEqual(moves(plan(sample)), {"helper": "src/screen/Helper.py"})
+
+        sample["edges"][1]["rewriteable"] = False
+        self.assertEqual(pinned(plan(sample))["helper"], "reference cannot be rewritten")
+
+    def test_python_module_owner_cannot_become_its_helper_package(self):
+        sample = graph(
+            [
+                ("edits", "src/komb/edits.py", "app", "fixed"),
+                ("anchor", "src/komb/_text_anchor.py", "app", "private"),
+                ("test", "tests/test_edits.py", "tests", "fixed"),
+            ],
+            [("edits", "anchor", True, True), ("test", "anchor", True, True)],
+            roots=[{"id": "app", "path": "src"}, {"id": "tests", "path": "tests"}],
+        )
+        sample["edges"][1]["ownership"] = False
+        self.assertEqual(moves(plan(sample)), {})
+        self.assertEqual(pinned(plan(sample))["anchor"], "destination collision")
+
     def test_shared_parent_uses_consumer_destinations_not_original_paths(self):
         sample = graph(
             [

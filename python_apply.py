@@ -14,9 +14,12 @@ from fractal_planner import plan
 
 def _module(path: str, source_root: PurePosixPath) -> str:
     relative = PurePosixPath(path).relative_to(source_root)
-    if relative.suffix != ".py" or relative.stem == "__init__":
-        raise ValueError(f"Python apply requires ordinary .py modules: {path}")
-    return ".".join(relative.with_suffix("").parts)
+    if relative.suffix != ".py":
+        raise ValueError(f"Python apply requires .py files: {path}")
+    parts = relative.parent.parts if relative.stem == "__init__" else relative.with_suffix("").parts
+    if not parts:
+        raise ValueError(f"Python apply requires a named module: {path}")
+    return ".".join(parts)
 
 
 def _offset(lines: list[bytes], line: int, column: int) -> int:
@@ -28,6 +31,8 @@ def _rewritten_source(
     path: str,
     known: dict[str, str],
     relocated: dict[str, str],
+    package: str,
+    moving: bool,
 ) -> tuple[bytes, set[tuple[str, str]]]:
     tree = ast.parse(source, filename=path)
     lines = [line.encode("utf-8") for line in source.splitlines(keepends=True)]
@@ -37,12 +42,25 @@ def _rewritten_source(
         changed = False
         if isinstance(node, ast.ImportFrom):
             if node.level:
-                raise ValueError(f"relative import cannot be checked safely: {path}:{node.lineno}")
-            module = node.module or ""
+                parts = package.split(".") if package else []
+                if node.level > len(parts):
+                    raise ValueError(f"relative import escapes package: {path}:{node.lineno}")
+                module = ".".join(parts[: len(parts) - node.level + 1] + ([node.module] if node.module else []))
+            else:
+                module = node.module or ""
+            for alias in node.names:
+                member = f"{module}.{alias.name}" if module else alias.name
+                if member in known:
+                    observed.add((path, known[member]))
+                    if member in relocated:
+                        raise ValueError(
+                            f"cannot rewrite imported submodule: {path}:{node.lineno}: {member}"
+                        )
             if module in known:
                 observed.add((path, known[module]))
-                if module in relocated:
-                    node.module = relocated[module]
+                if module in relocated or (node.level and moving):
+                    node.module = relocated.get(module, module)
+                    node.level = 0
                     changed = True
         elif isinstance(node, ast.Import):
             for alias in node.names:
@@ -50,9 +68,11 @@ def _rewritten_source(
                     observed.add((path, known[alias.name]))
                     if alias.name in relocated:
                         old_name = alias.name
+                        if "." in old_name and alias.asname is None:
+                            raise ValueError(f"dotted import cannot preserve bindings: {path}:{node.lineno}")
                         alias.name = relocated[old_name]
                         if alias.asname is None:
-                            alias.asname = old_name.split(".")[0]
+                            alias.asname = old_name
                         changed = True
         elif isinstance(node, ast.Call):
             function = node.func
@@ -87,21 +107,33 @@ def apply(data: dict[str, Any], root: Path, graph_path: Path) -> dict[str, Any]:
         raise ValueError("graph file must be a regular file inside the project")
     if json.loads(graph_path.read_text(encoding="utf-8")) != data:
         raise ValueError("graph file changed since it was read")
-    roots = data["roots"]
-    if len(roots) != 1:
-        raise ValueError("Python apply supports exactly one source root")
-    source_root = PurePosixPath(roots[0]["path"])
-    source_dir = root / source_root
+    roots = {entry["id"]: PurePosixPath(entry["path"]) for entry in data["roots"]}
     files = {entry["id"]: entry for entry in data["files"]}
     paths = {id: root / entry["path"] for id, entry in files.items()}
     destinations = {move["id"]: move["to"] for move in result["moves"]}
-    known = {_module(entry["path"], source_root): id for id, entry in files.items()}
+    known = {
+        _module(entry["path"], roots[entry["root"]]): id for id, entry in files.items()
+    }
+    if len(known) != len(files):
+        raise ValueError("Python modules are ambiguous across source roots")
     relocated = {
-        _module(files[id]["path"], source_root): _module(target, source_root)
+        _module(files[id]["path"], roots[files[id]["root"]]): _module(
+            target, roots[files[id]["root"]]
+        )
         for id, target in destinations.items()
     }
-    if set(source_dir.rglob("*.py")) != set(paths.values()):
-        raise ValueError("source root has Python files missing from the graph")
+    indexed = {path for source_root in roots.values() for path in (root / source_root).rglob("*.py")}
+    if indexed != set(paths.values()):
+        raise ValueError("source roots have Python files missing from the graph")
+    final_paths = {
+        root / destinations.get(id, entry["path"]) for id, entry in files.items()
+    }
+    for target in final_paths:
+        for parent in target.parents:
+            if parent == root:
+                break
+            if parent.with_suffix(".py") in final_paths:
+                raise ValueError(f"destination would shadow Python module: {parent}")
     for id, path in paths.items():
         if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
             raise ValueError(f"source file unavailable or unsafe: {files[id]['path']}")
@@ -130,7 +162,11 @@ def apply(data: dict[str, Any], root: Path, graph_path: Path) -> dict[str, Any]:
     for id, original in sorted(paths.items()):
         before = original.read_bytes()
         text = before.decode("utf-8")
-        after, imports = _rewritten_source(text, files[id]["path"], known, relocated)
+        source_module = _module(files[id]["path"], roots[files[id]["root"]])
+        package = source_module if original.name == "__init__.py" else source_module.rpartition(".")[0]
+        after, imports = _rewritten_source(
+            text, files[id]["path"], known, relocated, package, id in destinations
+        )
         observed.update(imports)
         if after != before:
             rewritten.append(id)

@@ -26,6 +26,7 @@ class Edge:
     kind: str
     resolved: bool
     rewriteable: bool
+    ownership: bool
 
 
 def _object(value: Any, name: str) -> dict[str, Any]:
@@ -87,7 +88,7 @@ def _cycles(files: dict[str, File], edges: list[Edge]) -> set[str]:
     outgoing = {id: set() for id in files}
     incoming = {id: set() for id in files}
     for edge in edges:
-        if edge.resolved and edge.dependency is not None:
+        if edge.ownership and edge.resolved and edge.dependency is not None:
             outgoing[edge.consumer].add(edge.dependency)
             incoming[edge.dependency].add(edge.consumer)
 
@@ -133,7 +134,7 @@ def _ordered(files: dict[str, File], edges: list[Edge], pinned: set[str]) -> lis
     indegree = {id: 0 for id in files}
     for edge in edges:
         target = edge.dependency
-        if not edge.resolved or target is None or (edge.consumer in pinned and target in pinned):
+        if not edge.ownership or not edge.resolved or target is None or (edge.consumer in pinned and target in pinned):
             continue
         if target not in outgoing[edge.consumer]:
             outgoing[edge.consumer].add(target)
@@ -168,6 +169,16 @@ def _conflicts(paths: dict[str, PurePosixPath], case_sensitive: bool) -> set[str
         for length in range(1, len(key)):
             if key[:length] in owners:
                 conflicts.update((owners[key[:length]], id))
+    module_dirs = {
+        path.with_suffix("").parts: id
+        for id, path in paths.items()
+        if path.suffix == ".py"
+    }
+    for id, path in paths.items():
+        for parent in path.parents:
+            owner = module_dirs.get(parent.parts)
+            if owner is not None and owner != id:
+                conflicts.update((owner, id))
     return conflicts
 
 
@@ -231,21 +242,25 @@ def plan(data: Any) -> dict[str, Any]:
         resolved, rewriteable = item.get("resolved"), item.get("rewriteable")
         if type(resolved) is not bool or type(rewriteable) is not bool:
             raise ValueError("edge resolved and rewriteable must be booleans")
+        ownership = item.get("ownership", True)
+        if type(ownership) is not bool:
+            raise ValueError("edge ownership must be a boolean")
         if resolved and target is None:
             raise ValueError("resolved edge must name a dependency")
-        edges.append(Edge(source, target, kind, resolved, rewriteable))
+        edges.append(Edge(source, target, kind, resolved, rewriteable, ownership))
         if target is None:
             unknown_target = True
             reasons[source] = "unresolved reference"
         else:
-            consumers[target].add(source)
+            if ownership:
+                consumers[target].add(source)
             if not resolved:
                 reasons[source] = "unresolved reference"
                 reasons[target] = "unresolved reference"
             elif not rewriteable:
                 reasons[source] = "reference cannot be rewritten"
                 reasons[target] = "reference cannot be rewritten"
-            elif files[source].root != files[target].root:
+            elif ownership and files[source].root != files[target].root:
                 reasons[target] = "consumers cross root boundaries"
 
     if unknown_target:
@@ -280,7 +295,11 @@ def plan(data: Any) -> dict[str, Any]:
                 consumer = destinations[users[0]]
                 stem = consumer.name.rsplit(".", 1)[0]
                 folder = stem[:1].lower() + stem[1:]
-                destination = consumer.parent / folder / file.path.name
+                destination = (
+                    consumer.parent / file.path.name
+                    if stem == "__init__"
+                    else consumer.parent / folder / file.path.name
+                )
             else:
                 common = _common_parent(
                     [destinations[user].parent for user in users], case_sensitive
@@ -318,10 +337,10 @@ def plan(data: Any) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Plan file placement, or apply checked Python moves and import rewrites."
+        description="Plan file placement, or apply checked Python or TypeScript moves."
     )
     parser.add_argument("graph", help="Graph JSON path, or - for standard input in plan mode")
-    parser.add_argument("--apply", action="store_true", help="Move Python files and update graph JSON")
+    parser.add_argument("--apply", action="store_true", help="Move files and update import paths and graph JSON")
     args = parser.parse_args(argv)
     try:
         if args.graph == "-":
@@ -332,8 +351,13 @@ def main(argv: list[str] | None = None) -> int:
             with open(args.graph, encoding="utf-8") as source:
                 data = json.load(source)
         if args.apply:
-            from python_apply import apply
-
+            extensions = {PurePosixPath(entry["path"]).suffix for entry in data["files"]}
+            if extensions == {".py"}:
+                from python_apply import apply
+            elif extensions <= {".ts", ".tsx"} and extensions:
+                from typescript_apply import apply
+            else:
+                raise ValueError("--apply requires exclusively Python or TypeScript files")
             result = apply(data, Path.cwd(), Path(args.graph))
         else:
             result = plan(data)

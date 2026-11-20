@@ -87,6 +87,100 @@ class PythonApplyTests(unittest.TestCase):
         self.assertTrue((self.root / "src/Helper.py").exists())
         self.assertEqual((self.root / "src/entry/Helper.py").read_text(), "not graph content\n")
 
+    def test_package_and_tests_rewrite_when_helper_moves_under_sole_runtime_owner(self):
+        (self.root / "src/pkg/service").mkdir(parents=True)
+        (self.root / "tests").mkdir()
+        (self.root / "src/pkg/__init__.py").write_text("")
+        (self.root / "src/pkg/service/__init__.py").write_text(
+            "from ..helper import value\n\ndef output():\n    return value()\n"
+        )
+        (self.root / "src/pkg/helper.py").write_text("def value():\n    return 'helper'\n")
+        (self.root / "tests/test_helper.py").write_text(
+            "from pkg.helper import value\nassert value() == 'helper'\n"
+        )
+        (self.root / "src/Entry.py").unlink()
+        (self.root / "src/Helper.py").unlink()
+        (self.root / "src/Leaf.py").unlink()
+        self.data["roots"] = [
+            {"id": "app", "path": "src"},
+            {"id": "tests", "path": "tests"},
+        ]
+        self.data["files"] = [
+            {"id": "pkg", "path": "src/pkg/__init__.py", "root": "app", "placement": "fixed"},
+            {"id": "service", "path": "src/pkg/service/__init__.py", "root": "app", "placement": "fixed"},
+            {"id": "helper", "path": "src/pkg/helper.py", "root": "app", "placement": "private"},
+            {"id": "test", "path": "tests/test_helper.py", "root": "tests", "placement": "fixed"},
+        ]
+        self.data["edges"] = [
+            {"from": "service", "to": "helper", "kind": "import", "resolved": True, "rewriteable": True},
+            {"from": "test", "to": "helper", "kind": "import", "resolved": True, "rewriteable": True, "ownership": False},
+        ]
+        self.save_graph()
+        before = subprocess.run(
+            [sys.executable, "-B", "-c", "from pkg.service import output; print(output())"],
+            cwd=self.root, env={**os.environ, "PYTHONPATH": str(self.root / "src")},
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(before, "helper")
+        result = apply(self.data, self.root, self.graph_path)
+        self.assertEqual(result["moves"][0]["to"], "src/pkg/service/helper.py")
+        self.assertFalse((self.root / "src/pkg/helper.py").exists())
+        after = subprocess.run(
+            [sys.executable, "-B", "-c", "from pkg.service import output; print(output()); exec(open('tests/test_helper.py').read())"],
+            cwd=self.root, env={**os.environ, "PYTHONPATH": str(self.root / "src")},
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, "helper")
+
+    def test_python_module_cannot_be_shadowed_by_new_package(self):
+        (self.root / "src/Entry.py").unlink()
+        (self.root / "src/Helper.py").unlink()
+        (self.root / "src/Leaf.py").unlink()
+        (self.root / "src/komb").mkdir()
+        (self.root / "src/komb/__init__.py").write_text("")
+        (self.root / "src/komb/edits.py").write_text("from komb._text_anchor import value\n")
+        (self.root / "src/komb/_text_anchor.py").write_text("value = 1\n")
+        self.data["files"] = [
+            {"id": "pkg", "path": "src/komb/__init__.py", "root": "app", "placement": "fixed"},
+            {"id": "edits", "path": "src/komb/edits.py", "root": "app", "placement": "fixed"},
+            {"id": "anchor", "path": "src/komb/_text_anchor.py", "root": "app", "placement": "private"},
+        ]
+        self.data["edges"] = [
+            {"from": "edits", "to": "anchor", "kind": "import", "resolved": True, "rewriteable": True}
+        ]
+        self.save_graph()
+        result = apply(self.data, self.root, self.graph_path)
+        self.assertIn({"id": "anchor", "reason": "destination collision"}, result["pinned"])
+        self.assertTrue((self.root / "src/komb/_text_anchor.py").exists())
+        self.assertFalse((self.root / "src/komb/edits").exists())
+
+    def test_from_package_importing_moved_submodule_fails_before_writes(self):
+        (self.root / "src/Helper.py").unlink()
+        (self.root / "src/Leaf.py").unlink()
+        (self.root / "src/pkg").mkdir()
+        (self.root / "src/pkg/__init__.py").write_text("")
+        (self.root / "src/pkg/helper.py").write_text("def value():\n    return 'helper'\n")
+        (self.root / "src/Entry.py").write_text(
+            "from pkg import helper\n\ndef output():\n    return helper.value()\n"
+        )
+        self.data["files"] = [
+            {"id": "entry", "path": "src/Entry.py", "root": "app", "placement": "fixed"},
+            {"id": "pkg", "path": "src/pkg/__init__.py", "root": "app", "placement": "fixed"},
+            {"id": "helper", "path": "src/pkg/helper.py", "root": "app", "placement": "private"},
+        ]
+        self.data["edges"] = [
+            {"from": "entry", "to": "pkg", "kind": "import", "resolved": True, "rewriteable": True},
+            {"from": "entry", "to": "helper", "kind": "import", "resolved": True, "rewriteable": True},
+        ]
+        self.save_graph()
+        self.assertEqual(self.run_entry(), "helper")
+        original = self.graph_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "cannot rewrite imported submodule"):
+            apply(self.data, self.root, self.graph_path)
+        self.assertEqual(self.graph_path.read_bytes(), original)
+        self.assertTrue((self.root / "src/pkg/helper.py").exists())
+        self.assertFalse((self.root / "src/entry/helper.py").exists())
+
     def test_relative_import_rejected_before_moving_files(self):
         (self.root / "src/Entry.py").write_text("from .Helper import value\n")
         with self.assertRaisesRegex(ValueError, "relative import"):
