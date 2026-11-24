@@ -1,0 +1,37 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FUZZ_PROFILE: ${{ github.event_name == 'schedule' && 'nightly' || 'ci' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: terraform_syntax/go.sum
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.12.1'
+          terraform_wrapper: false
+      - run: make setup
+      - run: make check

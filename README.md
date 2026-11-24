@@ -65,4 +65,17 @@ The scan lists modules and local calls, including test calls. `--allow-move` mar
 
 Deployment roots, shared modules, and paths found in documentation or scripts stay put. Fractal refuses moves when it cannot verify paths, including dynamic file reads or indirect asset references that could change. It never runs Terraform, accesses a backend, or migrates state. Review the source diff, rerun `terraform init` for affected roots, then validate and inspect a Terraform plan before deploying.
 
+## Run the checks
+
+Install Python 3.12, Node.js 22 (at least 22.12), Go 1.26, and Terraform 1.12.1, matching the GitHub checks.
+
+```sh
+make setup
+make check
+```
+
+`make check` runs the regression suite and checks coverage for the planner and each adapter, including the Node.js and Go subprocesses. Each component has its own minimum in [`tests/check_coverage.py`](tests/check_coverage.py).
+
+It also generates small projects to check that previews and refusals leave files alone, successful moves preserve behavior, and a second run proposes no moves. Terraform fixtures use only the built-in provider in disposable directories; the tests plan but never apply. The scheduled run tries up to 100 examples per property. To run that profile locally, use `make fuzz FUZZ_PROFILE=nightly`.
+
 Licensed under [MIT](LICENSE).

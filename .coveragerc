@@ -1,0 +1,9 @@
+[run]
+branch = True
+parallel = True
+patch = subprocess
+include =
+    */fractal_planner.py
+    */python_apply.py
+    */typescript_apply.py
+    */terraform_adapter.py
