@@ -41,7 +41,7 @@ Supply a JSON graph with `schemaVersion: 1`, `caseSensitive`, `roots`, `files`, 
 python3 fractal_planner.py path/to/graph.json
 ```
 
-Planning reads the graph and prints moves and reasons for pinned files. It does not scan your repository or infer ownership. Include runtime, build, and resource references when they constrain a move; unresolved or unrewriteable references pin affected files.
+Graph mode prints moves and reasons for pinned files without scanning the checkout. Include runtime, build, and resource references when they constrain a move; unresolved or unrewriteable references pin affected files.
 
 To apply checked moves, run from the project root with a graph file inside that root:
 
@@ -51,6 +51,18 @@ python3 /path/to/fractal/fractal_planner.py path/to/graph.json --apply
 
 Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`, Node.js, and a local `node_modules/typescript`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
 
-Other languages can use the planner, but need their own reference checker and rewriter before files can be moved. A graph of imports alone is not a safe migration plan.
+## Terraform
+
+Run from the Terraform project's checkout root. This mode requires Go 1.23 or newer to run the HashiCorp Configuration Language parser; it does not need Terraform or cloud credentials to scan or edit source.
+
+```sh
+python3 /path/to/fractal/fractal_planner.py infra --terraform
+python3 /path/to/fractal/fractal_planner.py infra --terraform --allow-move infra/modules/helper
+python3 /path/to/fractal/fractal_planner.py infra --terraform --allow-move infra/modules/helper --apply
+```
+
+The scan lists modules and local calls, including test calls. `--allow-move` marks a module as private and confirms that no external caller uses its current path. A private module with one production caller can move as a directory into that caller's `modules/`. Fractal rewrites local `source` strings throughout the checkout, including calls from tests, without changing module labels or resource addresses.
+
+Deployment roots, shared modules, and paths found in documentation or scripts stay put. Fractal refuses moves when it cannot verify paths, including dynamic file reads or indirect asset references that could change. It never runs Terraform, accesses a backend, or migrates state. Review the source diff, rerun `terraform init` for affected roots, then validate and inspect a Terraform plan before deploying.
 
 Licensed under [MIT](LICENSE).

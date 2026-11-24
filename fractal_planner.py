@@ -337,12 +337,23 @@ def plan(data: Any) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Plan file placement, or apply checked Python or TypeScript moves."
+        description="Plan file or Terraform module placement, or apply checked moves."
     )
-    parser.add_argument("graph", help="Graph JSON path, or - for standard input in plan mode")
-    parser.add_argument("--apply", action="store_true", help="Move files and update import paths and graph JSON")
+    parser.add_argument("graph", help="Graph JSON path, - for standard input, or Terraform scan directory")
+    parser.add_argument("--apply", action="store_true", help="Write checked moves and reference updates")
+    parser.add_argument("--terraform", action="store_true", help="Scan Terraform modules instead of loading a graph")
+    parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
+                        help="Mark a checkout-relative Terraform module private; repeat for more modules")
     args = parser.parse_args(argv)
     try:
+        if args.terraform:
+            from terraform_adapter import run
+
+            result = run(Path.cwd(), Path(args.graph), args.allow_move, args.apply)
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.allow_move:
+            raise ValueError("--allow-move requires --terraform")
         if args.graph == "-":
             if args.apply:
                 raise ValueError("--apply requires a graph file, not standard input")
