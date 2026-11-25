@@ -1,6 +1,6 @@
 # Fractal
 
-Fractal plans file placement from a dependency graph. Put a file used by one owner beside that owner; put a file shared by several owners under their nearest common directory. The layout rule is language-neutral, while moving files safely still depends on the language.
+Fractal plans file placement from a dependency graph. Nest private code beside its consumer, keep code shared within a feature near its consumers, and give code shared across features an explicit home. The layout rule is language-neutral; moving files safely still depends on the language.
 
 This takes the ownership idea from [Fractal: a React app structure for infinite scale](https://hackernoon.com/fractal-a-react-app-structure-for-infinite-scale-4dab943092af) without tying the planner to React. [Destiny](https://github.com/benawad/destiny) applies a related idea to JavaScript and TypeScript imports. Here, the graph and placement policy are explicit: an import shows a dependency, but it does not prove who owns a file.
 
@@ -42,6 +42,14 @@ python3 fractal_planner.py path/to/graph.json
 ```
 
 Graph mode prints moves and reasons for pinned files without scanning the checkout. Include runtime, build, and resource references when they constrain a move; unresolved or unrewriteable references pin affected files.
+
+### Keep moves within features
+
+Add a `features` array to a source root to opt in. For example, the `web` root can declare `"features": ["web/components/login", "web/components/home"]`. Use nonoverlapping, checkout-relative directories inside that root. Mark routes and feature entry files `fixed`.
+
+When a file and all its owners are in the same feature, it nests beside its sole consumer or goes in the nearest directory common to several consumers. When owners span features, only a `shareable` file with a `sharedHome` can move. Set `"sharedHome": "web/components"` for shared UI, for example. The home must be inside the source root but outside all its features. Fractal leaves files in place when a consumer is outside all declared features or no shared home is declared.
+
+Without `features`, placement is file-based: a `private` file needs one consumer, and a `shareable` file goes under `shared/` in the consumers' nearest common directory. In both modes, references marked `ownership: false` still constrain rewrites.
 
 To apply checked moves, run from the project root with a graph file inside that root:
 

@@ -17,6 +17,7 @@ class File:
     path: PurePosixPath
     root: str
     placement: str
+    shared_home: PurePosixPath | None
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,39 @@ def _common_parent(paths: list[PurePosixPath], case_sensitive: bool) -> PurePosi
             count += 1
         parts = parts[:count]
     return PurePosixPath(*parts)
+
+
+def _feature_at(
+    directory: PurePosixPath, features: list[PurePosixPath], case_sensitive: bool
+) -> PurePosixPath | None:
+    return next((feature for feature in features if _within(directory, feature, case_sensitive)), None)
+
+
+def _private_directory(consumer: PurePosixPath) -> PurePosixPath:
+    stem = consumer.name.rsplit(".", 1)[0]
+    return consumer.parent if stem == "__init__" else consumer.parent / (stem[:1].lower() + stem[1:])
+
+
+def _feature_placement(
+    file: File,
+    users: list[PurePosixPath],
+    features: list[PurePosixPath],
+    case_sensitive: bool,
+) -> tuple[PurePosixPath | None, str]:
+    owners = {_feature_at(user.parent, features, case_sensitive) for user in users}
+    if None in owners:
+        return None, "consumer outside declared features"
+    if len(owners) > 1:
+        if file.placement != "shareable":
+            return None, "private file has consumers in multiple features"
+        if file.shared_home is None:
+            return None, "no declared shared home"
+        return file.shared_home, "shared across features"
+    if _feature_at(file.path.parent, features, case_sensitive) not in owners:
+        return None, "file and consumers are not in the same feature"
+    if len(users) == 1:
+        return _private_directory(users[0]), "sole consumer in feature"
+    return _common_parent([user.parent for user in users], case_sensitive), "shared within feature"
 
 
 def _cycles(files: dict[str, File], edges: list[Edge]) -> set[str]:
@@ -191,11 +225,28 @@ def plan(data: Any) -> dict[str, Any]:
         raise ValueError("caseSensitive must be a boolean")
 
     roots: dict[str, PurePosixPath] = {}
+    features_by_root: dict[str, list[PurePosixPath]] = {}
     for item in _items(graph.get("roots"), "roots"):
         id = _string(item.get("id"), "root id")
         if id in roots:
             raise ValueError(f"duplicate root id: {id}")
         roots[id] = _path(item.get("path"), f"root {id} path")
+        if "features" in item:
+            declared = item["features"]
+            if not isinstance(declared, list) or not declared:
+                raise ValueError(f"root {id} features must be a nonempty array")
+            features: list[PurePosixPath] = []
+            for value in declared:
+                feature = _path(value, f"root {id} feature")
+                if len(feature.parts) <= len(roots[id].parts) or not _within(feature, roots[id], case_sensitive):
+                    raise ValueError(f"feature {feature} must lie strictly within root {id}")
+                if any(
+                    _within(feature, other, case_sensitive) or _within(other, feature, case_sensitive)
+                    for other in features
+                ):
+                    raise ValueError(f"features overlap in root {id}: {feature}")
+                features.append(feature)
+            features_by_root[id] = features
     if not roots:
         raise ValueError("at least one root is required")
     for id, path in roots.items():
@@ -220,7 +271,16 @@ def plan(data: Any) -> dict[str, Any]:
         placement = item.get("placement")
         if placement not in ("fixed", "private", "shareable"):
             raise ValueError(f"file {id} placement must be fixed, private, or shareable")
-        files[id] = File(id, path, root, placement)
+        shared_home = None
+        if "sharedHome" in item:
+            shared_home = _path(item["sharedHome"], f"file {id} sharedHome")
+            if placement != "shareable" or root not in features_by_root:
+                raise ValueError(f"file {id} sharedHome requires shareable placement and a root with features")
+            if not _within(shared_home, roots[root], case_sensitive):
+                raise ValueError(f"file {id} sharedHome must lie within its root")
+            if _feature_at(shared_home, features_by_root[root], case_sensitive) is not None:
+                raise ValueError(f"file {id} sharedHome must lie outside feature directories")
+        files[id] = File(id, path, root, placement, shared_home)
     initial = {id: file.path for id, file in files.items()}
     if _conflicts(initial, case_sensitive):
         raise ValueError("input has a file occupying another file's directory")
@@ -274,9 +334,9 @@ def plan(data: Any) -> dict[str, Any]:
         users = consumers[id]
         if not users:
             reasons[id] = "no known consumer"
-        elif file.placement == "private" and len(users) != 1:
+        elif file.root not in features_by_root and file.placement == "private" and len(users) != 1:
             reasons[id] = "private file has multiple consumers"
-        elif file.placement == "shareable" and len(users) < 2:
+        elif file.root not in features_by_root and file.placement == "shareable" and len(users) < 2:
             reasons[id] = "shareable file needs multiple consumers"
         elif any(files[user].root != file.root for user in users):
             reasons[id] = "consumers cross root boundaries"
@@ -285,34 +345,36 @@ def plan(data: Any) -> dict[str, Any]:
         pinned = set(reasons)
         order = _ordered(files, edges, pinned)
         destinations: dict[str, PurePosixPath] = {}
+        move_reasons: dict[str, str] = {}
+        placement_reasons: dict[str, str] = {}
         for id in order:
             file = files[id]
             if id in pinned:
                 destinations[id] = file.path
                 continue
-            users = sorted(consumers[id])
-            if file.placement == "private":
-                consumer = destinations[users[0]]
-                stem = consumer.name.rsplit(".", 1)[0]
-                folder = stem[:1].lower() + stem[1:]
-                destination = (
-                    consumer.parent / file.path.name
-                    if stem == "__init__"
-                    else consumer.parent / folder / file.path.name
-                )
+            users = [destinations[user] for user in sorted(consumers[id])]
+            if file.root in features_by_root:
+                directory, reason = _feature_placement(file, users, features_by_root[file.root], case_sensitive)
+                if directory is None:
+                    placement_reasons[id] = reason
+                    destinations[id] = file.path
+                    continue
+            elif file.placement == "private":
+                directory, reason = _private_directory(users[0]), "sole consumer"
             else:
-                common = _common_parent(
-                    [destinations[user].parent for user in users], case_sensitive
-                )
-                destination = common / "shared" / file.path.name
+                directory = _common_parent([user.parent for user in users], case_sensitive) / "shared"
+                reason = "shared consumers"
+            destination = directory / file.path.name
             if not _within(destination, roots[file.root], case_sensitive):
-                reasons[id] = "destination escapes root"
+                placement_reasons[id] = "destination escapes root"
                 destinations[id] = file.path
             else:
                 destinations[id] = destination
+                move_reasons[id] = reason
         conflicts = _conflicts(destinations, case_sensitive)
-        new_pins = {id for id in conflicts if id not in reasons}
-        if not new_pins and len(pinned) == len(reasons):
+        new_pins = {id for id in conflicts if destinations[id] != initial[id]}
+        if not new_pins:
+            reasons.update(placement_reasons)
             break
         for id in new_pins:
             reasons[id] = "destination collision"
@@ -323,7 +385,7 @@ def plan(data: Any) -> dict[str, Any]:
                 "id": id,
                 "from": str(files[id].path),
                 "to": str(destinations[id]),
-                "reason": "sole consumer" if files[id].placement == "private" else "shared consumers",
+                "reason": move_reasons[id],
             }
             for id in sorted(files)
             if destinations[id] != files[id].path

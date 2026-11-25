@@ -62,6 +62,78 @@ class PlacementTests(unittest.TestCase):
             file["path"] = moves(result).get(file["id"], file["path"])
         self.assertEqual(plan(updated)["moves"], [])
 
+    def test_feature_policy_separates_private_code_and_shared_roles(self):
+        sample = graph(
+            [
+                ("route", "src/app/page.tsx", "app", "fixed"),
+                ("login", "src/components/login/login-screen.tsx", "app", "fixed"),
+                ("form", "src/components/login/form-field.tsx", "app", "private"),
+                ("input", "src/components/login/input.tsx", "app", "private"),
+                ("labels", "src/components/login/data/labels.ts", "app", "private"),
+                ("home", "src/components/home/home-screen.tsx", "app", "fixed"),
+                ("button", "src/components/login/button.tsx", "app", "shareable"),
+                ("icon", "src/components/login/icon.tsx", "app", "private"),
+                ("request", "src/lib/api/request.ts", "app", "shareable"),
+                ("unknown", "src/components/login/unknown.ts", "app", "shareable"),
+                ("unassigned", "src/components/login/unassigned.ts", "app", "shareable"),
+                ("test", "src/tests/login.test.tsx", "app", "fixed"),
+            ],
+            [
+                ("route", "login", True, True),
+                ("login", "form", True, True),
+                ("form", "input", True, True),
+                ("form", "labels", True, True),
+                ("input", "labels", True, True),
+                ("login", "button", True, True),
+                ("home", "button", True, True),
+                ("button", "icon", True, True),
+                ("login", "request", True, True),
+                ("home", "request", True, True),
+                ("login", "unknown", True, True),
+                ("route", "unknown", True, True),
+                ("login", "unassigned", True, True),
+                ("home", "unassigned", True, True),
+                ("test", "form", True, True),
+            ],
+        )
+        sample["roots"][0]["features"] = ["src/components/login", "src/components/home"]
+        homes = {"button": "src/components", "request": "src/lib/api", "unknown": "src/lib"}
+        for file in sample["files"]:
+            if file["id"] in homes:
+                file["sharedHome"] = homes[file["id"]]
+        sample["edges"][-1]["ownership"] = False
+
+        result = plan(sample)
+        self.assertEqual(
+            moves(result),
+            {
+                "form": "src/components/login/login-screen/form-field.tsx",
+                "input": "src/components/login/login-screen/form-field/input.tsx",
+                "labels": "src/components/login/login-screen/labels.ts",
+                "button": "src/components/button.tsx",
+            },
+        )
+        self.assertEqual(pinned(result)["unassigned"], "no declared shared home")
+        for file in sample["files"]:
+            file["path"] = moves(result).get(file["id"], file["path"])
+        self.assertEqual(moves(plan(sample)), {})
+
+        sample["edges"][-1]["rewriteable"] = False
+        self.assertEqual(pinned(plan(sample))["form"], "reference cannot be rewritten")
+
+    def test_feature_and_shared_home_paths_respect_boundaries(self):
+        sample = graph([("file", "src/lib/item.ts", "app", "shareable")], [], case_sensitive=False)
+        sample["roots"][0]["features"] = ["src/Feature", "src/feature/nested"]
+        with self.assertRaisesRegex(ValueError, "features overlap"):
+            plan(sample)
+        sample["roots"][0]["features"] = ["elsewhere/feature"]
+        with self.assertRaisesRegex(ValueError, "strictly within"):
+            plan(sample)
+        sample["roots"][0]["features"] = ["src/Feature"]
+        sample["files"][0]["sharedHome"] = "src/feature/shared"
+        with self.assertRaisesRegex(ValueError, "outside feature directories"):
+            plan(sample)
+
     def test_test_import_does_not_own_dependency_but_remains_a_reference(self):
         sample = graph(
             [
@@ -164,6 +236,23 @@ class PlacementTests(unittest.TestCase):
         result = plan(sample)
         self.assertEqual(moves(result), {"leaf": "src/a/Leaf.py"})
         self.assertEqual(pinned(result)["a"], "destination collision")
+
+    def test_feature_collision_keeps_helpers_with_their_consumer(self):
+        sample = graph(
+            [
+                ("login", "src/login/screen.tsx", "app", "fixed"),
+                ("home", "src/home/screen.tsx", "app", "fixed"),
+                ("button", "src/login/button.tsx", "app", "shareable"),
+                ("occupied", "src/shared/button.tsx", "app", "fixed"),
+                ("icon", "src/login/icon.tsx", "app", "private"),
+            ],
+            [("login", "button", True, True), ("home", "button", True, True), ("button", "icon", True, True)],
+        )
+        sample["roots"][0]["features"] = ["src/login", "src/home"]
+        sample["files"][2]["sharedHome"] = "src/shared"
+        result = plan(sample)
+        self.assertEqual(pinned(result)["button"], "destination collision")
+        self.assertEqual(moves(result), {"icon": "src/login/button/icon.tsx"})
 
     def test_two_candidates_for_same_destination_are_both_pinned(self):
         sample = graph(
