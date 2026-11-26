@@ -2,7 +2,7 @@
 
 Fractal plans file placement from a dependency graph. Nest private code beside its consumer, keep code shared within a feature near its consumers, and give code shared across features an explicit home. The layout rule is language-neutral; moving files safely still depends on the language.
 
-This takes the ownership idea from [Fractal: a React app structure for infinite scale](https://hackernoon.com/fractal-a-react-app-structure-for-infinite-scale-4dab943092af) without tying the planner to React. [Destiny](https://github.com/benawad/destiny) applies a related idea to JavaScript and TypeScript imports. Here, the graph and placement policy are explicit: an import shows a dependency, but it does not prove who owns a file.
+This takes the ownership idea from [Fractal: a React app structure for infinite scale](https://hackernoon.com/fractal-a-react-app-structure-for-infinite-scale-4dab943092af) without tying the planner to React. [Destiny](https://github.com/benawad/destiny) applies a related idea to JavaScript and TypeScript imports. Fractal can discover dependencies for you, but an import does not prove who owns a file. You decide what can move.
 
 ## See it work
 
@@ -35,6 +35,38 @@ The resulting layout and graph are also in [`src/`](src/) and [`examples/login.j
 
 ## Plan your own project
 
+Run from the project checkout root. No graph file or placement policy is needed to see dependencies.
+
+```sh
+python3 /path/to/fractal/fractal_planner.py scan typescript web
+python3 /path/to/fractal/fractal_planner.py scan python backend
+python3 /path/to/fractal/fractal_planner.py scan terraform infra
+```
+
+The report contains `graph`, `preview` (moves and reasons files stay put), and `diagnostics`.
+
+For TypeScript scans, install Node.js and run `npm ci --ignore-scripts` in the Fractal checkout. The scanner uses Fractal's compiler and reads the scanned project's `tsconfig.json` to resolve imports.
+
+Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
+
+Code scans index references in tests as well as production files, but tests do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag imports that look local but do not resolve to a scanned file, and dynamic imports the scanner cannot resolve. The scan does not verify third-party packages or detect every framework convention. Scan output is for preview; `--apply` requires a separately checked graph.
+
+### Preview moves with a policy
+
+Python and TypeScript scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
+
+```json
+{
+  "features": {"web": ["web/components/login", "web/components/home"]},
+  "fixed": ["web/components/login/login-screen.tsx"],
+  "sharedHomes": {"web/components/login/button.tsx": "web/components"}
+}
+```
+
+`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, JavaScript files, and Python package initializers remain fixed.
+
+### Supply your own graph
+
 Supply a JSON graph with `schemaVersion: 1`, `caseSensitive`, `roots`, `files`, and `edges`; see the [before graph](tests/fixtures/login-before.json). Give each file an ID, path, source root, and placement policy: `fixed` for an entry point or public file, `private` for a sole owner's file, or `shareable` for a file with multiple owners. An edge names its consumer (`from`), dependency (`to`), kind, and whether the reference is resolved and rewriteable. Set `ownership: false` when a reference, such as a test import, must be updated but does not own its dependency.
 
 ```sh
@@ -64,8 +96,8 @@ Application currently supports projects whose graph indexes **every Python file*
 Run from the Terraform project's checkout root. This mode requires Go 1.23 or newer to run the HashiCorp Configuration Language parser; it does not need Terraform or cloud credentials to scan or edit source.
 
 ```sh
-python3 /path/to/fractal/fractal_planner.py infra --terraform
-python3 /path/to/fractal/fractal_planner.py infra --terraform --allow-move infra/modules/helper
+python3 /path/to/fractal/fractal_planner.py scan terraform infra
+python3 /path/to/fractal/fractal_planner.py scan terraform infra --allow-move infra/modules/helper
 python3 /path/to/fractal/fractal_planner.py infra --terraform --allow-move infra/modules/helper --apply
 ```
 

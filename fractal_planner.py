@@ -230,7 +230,8 @@ def plan(data: Any) -> dict[str, Any]:
         id = _string(item.get("id"), "root id")
         if id in roots:
             raise ValueError(f"duplicate root id: {id}")
-        roots[id] = _path(item.get("path"), f"root {id} path")
+        raw_path = item.get("path")
+        roots[id] = PurePosixPath(".") if raw_path == "." else _path(raw_path, f"root {id} path")
         if "features" in item:
             declared = item["features"]
             if not isinstance(declared, list) or not declared:
@@ -398,15 +399,20 @@ def plan(data: Any) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_list = sys.argv[1:] if argv is None else argv
+    if args_list[:1] == ["scan"]:
+        from dependency_scan import main as scan
+
+        return scan(args_list[1:])
     parser = argparse.ArgumentParser(
         description="Plan file or Terraform module placement, or apply checked moves."
     )
-    parser.add_argument("graph", help="Graph JSON path, - for standard input, or Terraform scan directory")
+    parser.add_argument("graph", help="Graph JSON path, -, or Terraform directory. See 'scan --help'.")
     parser.add_argument("--apply", action="store_true", help="Write checked moves and reference updates")
     parser.add_argument("--terraform", action="store_true", help="Scan Terraform modules instead of loading a graph")
     parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
                         help="Mark a checkout-relative Terraform module private; repeat for more modules")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args_list)
     try:
         if args.terraform:
             from terraform_adapter import run
@@ -424,6 +430,8 @@ def main(argv: list[str] | None = None) -> int:
             with open(args.graph, encoding="utf-8") as source:
                 data = json.load(source)
         if args.apply:
+            if isinstance(data, dict) and data.get("previewOnly"):
+                raise ValueError("scanned graphs are preview only; supply a checked graph to apply moves")
             extensions = {PurePosixPath(entry["path"]).suffix for entry in data["files"]}
             if extensions == {".py"}:
                 from python_apply import apply

@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+
+_EXCLUDED = {".git", ".venv", "venv", "node_modules", ".next", ".turbo", ".worktrees",
+             "__pycache__", "build", "dist", "coverage", ".mypy_cache", ".ruff_cache",
+             ".pytest_cache", ".terraform", ".direnv", ".hypothesis"}
+_TS_SUFFIXES = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+_PY_SUFFIXES = {".py", ".pyi"}
+_NON_OWNER_DIRS = {"test", "tests", "__tests__", "stories", ".storybook", "e2e", "scripts"}
+_TEST_NAMES = re.compile(r"(?:^test_|_test\.py$|^conftest\.py$|\.(?:test|spec|stories)\.)")
+
+
+def _within(path: str, prefix: str) -> bool:
+    return path == prefix or prefix == "." or path.startswith(prefix + "/")
+
+
+def _policy_path(value: Any) -> str:
+    if not isinstance(value, str) or not value or "\\" in value:
+        raise ValueError("scan policy paths must be normalized and checkout-relative")
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts or str(path) != value:
+        raise ValueError(f"scan policy path must be normalized and checkout-relative: {value}")
+    return value
+
+
+def _paths(value: Any, name: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"scan policy {name} must be an array of paths")
+    return [_policy_path(path) for path in value]
+
+
+def _load_policy(path: Path | None) -> dict:
+    if path is None:
+        return {}
+    with path.open(encoding="utf-8") as source:
+        value = json.load(source)
+    if not isinstance(value, dict) or value.keys() - {"features", "movable", "fixed", "sharedHomes"}:
+        raise ValueError("scan policy must contain only features, movable, fixed, or sharedHomes")
+    return value
+
+
+def _inventory(root: Path, directory: Path, suffixes: set[str]) -> tuple[list[str], list[dict]]:
+    def fail(error: OSError):
+        raise error
+
+    files = []
+    diagnostics = []
+    for parent, dirs, names in os.walk(directory, onerror=fail):
+        base = Path(parent)
+        dirs[:] = sorted(set(dirs) - _EXCLUDED)
+        for name in [*dirs, *(name for name in sorted(names) if Path(name).suffix in suffixes)]:
+            path = base / name
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                diagnostics.append({"file": relative, "line": 1, "reason": "symbolic path not scanned"})
+            elif name not in dirs and path.is_file():
+                files.append(relative)
+    return sorted(files), diagnostics
+
+
+def _run_typescript(root: Path, directory: Path, files: list[str]) -> tuple[list[dict], list[dict]]:
+    config = directory / "tsconfig.json"
+    if not config.is_file() or config.is_symlink():
+        raise ValueError(f"expected tsconfig.json in {directory.relative_to(root)}")
+    request = {"root": str(root), "config": config.relative_to(root).as_posix(), "files": files}
+    helper = Path(__file__).with_name("typescript_scan.js")
+    try:
+        result = subprocess.run(["node", helper], input=json.dumps(request), capture_output=True,
+                                text=True, check=False)
+    except FileNotFoundError as error:
+        raise ValueError("TypeScript scan requires Node.js") from error
+    if result.returncode:
+        raise ValueError(f"TypeScript scan failed: {result.stderr.strip()}")
+    scanned = json.loads(result.stdout)
+    return scanned["edges"], scanned["diagnostics"]
+
+
+def _owns(file: str) -> bool:
+    parts = PurePosixPath(file).parts
+    return not (_NON_OWNER_DIRS.intersection(parts[:-1]) or _TEST_NAMES.search(parts[-1]))
+
+
+def _code_graph(roots_by_file: dict[str, str], raw_edges: list[dict], policy: dict) -> dict:
+    def mapping(name: str) -> dict:
+        value = policy.get(name, {})
+        if not isinstance(value, dict):
+            raise ValueError(f"scan policy {name} must be an object")
+        return value
+
+    roots = {path: {"id": path, "path": path} for path in sorted(set(roots_by_file.values()))}
+    for path, features in mapping("features").items():
+        if path not in roots:
+            raise ValueError(f"unknown scan policy root: {path}")
+        roots[path]["features"] = _paths(features, "features")
+    movable = _paths(policy.get("movable", []), "movable")
+    fixed = _paths(policy.get("fixed", []), "fixed")
+    shared_homes = {_policy_path(file): _policy_path(home) for file, home in mapping("sharedHomes").items()}
+    if missing := shared_homes.keys() - roots_by_file.keys():
+        raise ValueError("unknown shared-home files: " + ", ".join(sorted(missing)))
+    references: dict[tuple[str, str], bool] = {}
+    for edge in raw_edges:
+        pair = edge["from"], edge["to"]
+        references[pair] = references.get(pair, True) and edge["rewriteable"]
+    edges = []
+    owners: Counter[str] = Counter()
+    for (source, target), rewriteable in sorted(references.items()):
+        ownership = _owns(source)
+        edges.append({"from": source, "to": target, "kind": "import", "resolved": True,
+                      "rewriteable": rewriteable, "ownership": ownership})
+        if ownership:
+            owners[target] += 1
+    files = []
+    for file, root in sorted(roots_by_file.items()):
+        path = PurePosixPath(file)
+        eligible = (path.suffix in {".py", ".ts", ".tsx"} and not file.endswith(".d.ts")
+                    and path.name not in {"__init__.py", "__main__.py"} and _owns(file))
+        opted_in = (file in shared_homes or any(_within(file, p) for p in movable)
+                    or any(_within(file, p) for p in roots[root].get("features", [])))
+        entry = {"id": file, "path": file, "root": root, "placement": "fixed"}
+        if eligible and opted_in and not any(_within(file, p) for p in fixed):
+            entry["placement"] = "shareable" if owners[file] > 1 or file in shared_homes else "private"
+            if file in shared_homes:
+                entry["sharedHome"] = shared_homes[file]
+        elif file in shared_homes:
+            raise ValueError(f"shared-home file is fixed: {file}")
+        files.append(entry)
+    return {"schemaVersion": 1, "caseSensitive": sys.platform not in {"darwin", "win32"},
+            "previewOnly": True, "roots": list(roots.values()), "files": files, "edges": edges}
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="fractal_planner.py scan", description="Discover dependencies and preview moves without writing project files.")
+    parser.add_argument("language", choices=("typescript", "python", "terraform"))
+    parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
+    parser.add_argument("--source-root", action="append", default=[], metavar="PATH",
+                        help="Python import root relative to the checkout; repeat to override discovery")
+    parser.add_argument("--policy", type=Path, help="Optional JSON placement policy for Python or TypeScript")
+    parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
+                        help="Mark a Terraform module as private; repeat for more modules")
+    args = parser.parse_args(argv)
+    root = Path.cwd().resolve()
+    try:
+        directory = (root / args.directory).absolute()
+        if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
+            raise ValueError("scan directory must be a real directory inside the checkout")
+        if args.language == "terraform":
+            if args.policy is not None or args.source_root:
+                raise ValueError("--policy and --source-root are only for code scans")
+            from terraform_adapter import run
+
+            report = run(root, directory, args.allow_move, False)
+            graph = {key: report[key] for key in ("modules", "calls")}
+            diagnostics = report["diagnostics"]
+            preview = {key: report[key] for key in ("moves", "pinned")}
+        else:
+            if args.allow_move or (args.source_root and args.language != "python"):
+                raise ValueError("--allow-move requires Terraform; --source-root requires Python")
+            is_python = args.language == "python"
+            files, diagnostics = _inventory(root, directory, _PY_SUFFIXES if is_python else _TS_SUFFIXES)
+            if not files:
+                raise ValueError(f"no {args.language} source files under {directory.relative_to(root)}")
+            if is_python:
+                from python_scan import discover
+
+                roots_by_file, edges, issues = discover(root, directory, files, args.source_root)
+            else:
+                edges, issues = _run_typescript(root, directory, files)
+                scan_root = directory.relative_to(root).as_posix()
+                roots_by_file = dict.fromkeys(files, scan_root)
+            diagnostics.extend(issues)
+            graph = _code_graph(roots_by_file, edges, _load_policy(args.policy))
+            from fractal_planner import plan
+
+            preview = plan(graph)
+        diagnostics.sort(key=lambda issue: (issue["file"], issue["line"], issue["reason"]))
+        print(json.dumps({"graph": graph, "preview": preview, "diagnostics": diagnostics}, indent=2))
+    except (OSError, SyntaxError, ValueError) as error:
+        print(f"fractal-planner: {error}", file=sys.stderr)
+        return 2
+    return 0
