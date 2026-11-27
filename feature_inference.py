@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import cache
 from pathlib import PurePosixPath
 
-_ROUTE_NAMES = {"page", "layout", "not-found"}
+_INFERENCE_ROUTE_NAMES = {"page", "layout", "not-found"}
+_ROUTING_FILE_NAMES = _INFERENCE_ROUTE_NAMES | {
+    "default", "error", "forbidden",
+    "loading", "route", "template", "unauthorized",
+}
+_ROOT_ROUTING_FILE_NAMES = {"global-error", "global-not-found"}
 _ROUTE_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 _SCREEN_EXTENSIONS = {".tsx", ".jsx"}
 
@@ -29,8 +35,16 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
     def in_router(file: PurePosixPath) -> bool:
         return any(file.is_relative_to(router) for router in routers)
 
-    def is_route(file: PurePosixPath) -> bool:
-        return file.stem in _ROUTE_NAMES and file.suffix in _ROUTE_EXTENSIONS and in_router(file)
+    def is_routing_file(file: PurePosixPath) -> bool:
+        if file.suffix not in _ROUTE_EXTENSIONS:
+            return False
+        if file.stem in _ROOT_ROUTING_FILE_NAMES:
+            return file.parent in routers
+        if file.stem not in _ROUTING_FILE_NAMES:
+            return False
+        return any(file.is_relative_to(router)
+                   and not any(part.startswith("_") for part in file.relative_to(router).parts[:-1])
+                   for router in routers)
 
     imports = defaultdict(set)
     for edge in edges:
@@ -48,6 +62,12 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
     def is_external_component(file: PurePosixPath) -> bool:
         return file.suffix in _SCREEN_EXTENSIONS and not in_router(file)
 
+    @cache
+    def is_shared_screen(screen: PurePosixPath) -> bool:
+        consumer_folders = {source.parent for source, target in entries[screen.parent]
+                            if target == screen and not is_routing_file(source)}
+        return len(consumer_folders) > 1
+
     locality = {}
 
     def local_score(screen: PurePosixPath) -> int:
@@ -59,17 +79,17 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
     evidence = defaultdict(list)
     fallback = defaultdict(list)
     for route, targets in imports.items():
-        if not is_route(route):
+        if route.stem not in _INFERENCE_ROUTE_NAMES or not is_routing_file(route):
             continue
         by_folder = defaultdict(list)
         screens = sorted(screen for screen in targets if is_external_component(screen))
         for screen in screens:
-            if screen.parent != scope and local_score(screen):
+            if screen.parent != scope and not is_shared_screen(screen) and local_score(screen):
                 by_folder[screen.parent].append(screen)
         if route.stem == "not-found" and len(screens) == 1 and not by_folder:
             screen = screens[0]
             if screen.parent != scope and all(
-                target == screen and source.stem == "not-found" and is_route(source)
+                target == screen and source.stem == "not-found" and is_routing_file(source)
                 for source, target in entries[screen.parent]
             ):
                 fallback[screen.parent].append({"route": str(route), "screen": str(screen)})

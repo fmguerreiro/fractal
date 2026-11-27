@@ -114,6 +114,65 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(result["inference"]["preservedDirectories"], ["components/login/diff"])
         self.assertEqual(self.cli("scan", "typescript")["preview"]["moves"], [])
 
+    def test_typescript_prefers_route_screen_over_component_shared_by_route_local_code(self):
+        sources = {
+            "app/account/page.tsx": (
+                'export { screen } from "../../components/account/screen"; '
+                'export { button } from "../../components/button/button";'
+            ),
+            "components/account/screen.tsx": 'export { form as screen } from "./form";',
+            "components/account/form.tsx": "export const form = 1;",
+            "components/button/button.tsx": (
+                'import { label } from "./label"; import { icon } from "./icon"; '
+                'export const button = [label, icon];'
+            ),
+            "components/button/label.tsx": "export const label = 2;",
+            "components/button/icon.tsx": "export const icon = 3;",
+            "app/billing/components/checkout.tsx": 'export { button } from "../../../components/button/button";',
+            "app/profile/_components/page.tsx": 'export { button } from "../../../components/button/button";',
+            "components/profile/account.tsx": 'export { screen } from "../account/screen";',
+            "components/profile/details.tsx": 'export { screen } from "../account/screen";',
+        }
+        self.write("tsconfig.json", "{}")
+        for name, source in sources.items():
+            self.write(name, source)
+        result = self.cli("scan", "typescript", "--infer-features")
+        self.assertEqual(set(result["inference"]["features"]), {"components/account"})
+        self.assertEqual([(move["from"], move["to"]) for move in result["preview"]["moves"]],
+                         [("components/account/form.tsx", "components/account/screen/form.tsx")])
+
+    def test_typescript_does_not_count_loading_and_error_files_as_shared_consumers(self):
+        self.write("tsconfig.json", "{}")
+        for route in ("account/page", "billing/loading", "profile/error"):
+            self.write(f"app/{route}.tsx", 'export { screen } from "../../components/account/screen";')
+        self.write("components/account/screen.tsx", 'export { form as screen } from "./form";')
+        self.write("components/account/form.tsx", "export const form = 1;")
+
+        result = self.cli("scan", "typescript", "--infer-features")
+        self.assertEqual(result["inference"]["features"], {
+            "components/account": [{"route": "app/account/page.tsx", "screen": "components/account/screen.tsx"}],
+        })
+
+    def test_typescript_counts_nested_but_not_root_global_handlers_as_consumers(self):
+        self.write("tsconfig.json", "{}")
+        screen_import = 'export { screen } from "../../components/account/screen";'
+        self.write("app/account/page.tsx", screen_import)
+        self.write("app/profile/preview.tsx", screen_import)
+        self.write("components/account/screen.tsx", 'export { form as screen } from "./form";')
+        self.write("components/account/form.tsx", "export const form = 1;")
+        for name in ("global-error", "global-not-found"):
+            self.write(f"app/{name}.tsx", 'export { screen } from "../components/account/screen";')
+
+        result = self.cli("scan", "typescript", "--infer-features")
+        self.assertIn("components/account", result["inference"]["features"])
+        for name in ("global-error", "global-not-found"):
+            with self.subTest(name=name):
+                file = f"app/billing/{name}.tsx"
+                self.write(file, screen_import)
+                result = self.cli("scan", "typescript", "--infer-features")
+                (self.root / file).unlink()
+                self.assertNotIn("components/account", result["inference"]["features"])
+
     def test_typescript_does_not_pick_between_equally_supported_route_features(self):
         self.write("tsconfig.json", "{}")
         self.write("src/app/page.tsx",

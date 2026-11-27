@@ -57,7 +57,7 @@ Code scans index references in tests as well as production files, but tests do n
 python3 /path/to/fractal/fractal_planner.py scan typescript web --infer-features
 ```
 
-For Next.js App Router projects, Fractal looks at components imported by `page`, `layout`, and `not-found` files in `app/` or `src/app/`. It ranks folders by how many dependencies a component reaches without leaving its folder. Candidates normally need at least one sibling dependency, and ties are skipped.
+For Next.js App Router projects, Fractal starts from `page`, `layout`, and `not-found` files in `app/` or `src/app/`, excluding folders prefixed with `_`. It skips a candidate component if ordinary files in more than one directory outside the component's own folder import it. Next.js routing files such as `loading` and `error` don't count toward reuse, but ordinary files colocated with routes do. Fractal ranks the remaining candidates by how many dependencies they reach without leaving their folders. Candidates normally need at least one sibling dependency, and ties are skipped.
 
 Fractal also looks one import past selected screens with sibling dependencies. It suggests a separate folder if that import is the folder's only entry from other production code and the imported component has a sibling dependency. A `not-found` route can identify a screen without sibling dependencies if it imports just one component outside the router and only `not-found` routes enter that folder through that screen. The fallback never overrides an overlapping feature.
 
