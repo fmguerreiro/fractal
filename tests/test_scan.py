@@ -114,6 +114,23 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(result["inference"]["preservedDirectories"], ["components/login/diff"])
         self.assertEqual(self.cli("scan", "typescript")["preview"]["moves"], [])
 
+    def test_typescript_infers_features_with_already_colocated_helpers(self):
+        self.write("tsconfig.json", "{}")
+        self.write("app/onboarding/page.tsx", 'export { default } from "../../features/onboarding/Snapshot";')
+        self.write("features/onboarding/Snapshot.tsx", 'export { request as default } from "./snapshot/request";')
+        self.write("features/onboarding/snapshot/request.ts", "export const request = 1;")
+        self.write("app/tools/page.tsx", 'export { default } from "../../features/tools/tools";')
+        self.write("features/tools/tools.tsx", (
+            'export { request as default } from "./shared/request"; '
+            'export { helper } from "./tools/nested/helper";'
+        ))
+        self.write("features/tools/shared/request.ts", "export const request = 1;")
+        self.write("features/tools/tools/nested/helper.ts", "export const helper = 1;")
+
+        result = self.cli("scan", "typescript", "--infer-features")
+        self.assertEqual(set(result["inference"]["features"]), {"features/onboarding"})
+        self.assertEqual(result["preview"]["moves"], [])
+
     def test_typescript_prefers_route_screen_over_component_shared_by_route_local_code(self):
         sources = {
             "app/account/page.tsx": (

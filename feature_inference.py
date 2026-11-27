@@ -4,6 +4,8 @@ from collections import defaultdict
 from functools import cache
 from pathlib import PurePosixPath
 
+from fractal_planner import _private_directory
+
 _INFERENCE_ROUTE_NAMES = {"page", "layout", "not-found"}
 _ROUTING_FILE_NAMES = _INFERENCE_ROUTE_NAMES | {
     "default", "error", "forbidden",
@@ -73,7 +75,10 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
     def local_score(screen: PurePosixPath) -> int:
         if screen not in locality:
             local = _local_dependencies(screen, imports)
-            locality[screen] = len(local) if any(file.parent == screen.parent for file in local) else 0
+            private = _private_directory(screen)
+            locality[screen] = len(local) if any(
+                file.parent in (screen.parent, private) for file in local
+            ) else 0
         return locality[screen]
 
     evidence = defaultdict(list)
