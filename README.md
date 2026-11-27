@@ -51,6 +51,18 @@ Python reads source syntax without importing it. It recognizes a flat checkout o
 
 Code scans index references in tests as well as production files, but tests do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag imports that look local but do not resolve to a scanned file, and dynamic imports the scanner cannot resolve. The scan does not verify third-party packages or detect every framework convention. Scan output is for preview; `--apply` requires a separately checked graph.
 
+### Infer feature boundaries
+
+```sh
+python3 /path/to/fractal/fractal_planner.py scan typescript web --infer-features
+```
+
+For Next.js App Router projects, Fractal looks at components imported by `page`, `layout`, and `not-found` files in `app/` or `src/app/`. It ranks folders by how many dependencies a component reaches without leaving its folder. Candidates normally need at least one sibling dependency, and ties are skipped.
+
+Fractal also looks one import past selected screens with sibling dependencies. It suggests a separate folder if that import is the folder's only entry from other production code and the imported component has a sibling dependency. A `not-found` route can identify a screen without sibling dependencies if it imports just one component outside the router and only `not-found` routes enter that folder through that screen. The fallback never overrides an overlapping feature.
+
+The `inference` report lists suggested folders and their route imports. For a folder found one import deeper, `via` names the screen that imported it. Fractal leaves router files, their direct imports, the deeper folder's entry component, and existing subfolders whose files import one another in place. It reports references from outside a feature rather than guessing a shared destination. Use an explicit policy to choose boundaries or shared homes yourself.
+
 ### Preview moves with a policy
 
 Python and TypeScript scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:

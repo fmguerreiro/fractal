@@ -90,23 +90,14 @@ def _owns(file: str) -> bool:
     return not (_NON_OWNER_DIRS.intersection(parts[:-1]) or _TEST_NAMES.search(parts[-1]))
 
 
-def _code_graph(roots_by_file: dict[str, str], raw_edges: list[dict], policy: dict) -> dict:
+def _code_graph(roots_by_file: dict[str, str], raw_edges: list[dict], policy: dict,
+                infer_features: bool) -> tuple[dict, dict | None]:
     def mapping(name: str) -> dict:
         value = policy.get(name, {})
         if not isinstance(value, dict):
             raise ValueError(f"scan policy {name} must be an object")
         return value
 
-    roots = {path: {"id": path, "path": path} for path in sorted(set(roots_by_file.values()))}
-    for path, features in mapping("features").items():
-        if path not in roots:
-            raise ValueError(f"unknown scan policy root: {path}")
-        roots[path]["features"] = _paths(features, "features")
-    movable = _paths(policy.get("movable", []), "movable")
-    fixed = _paths(policy.get("fixed", []), "fixed")
-    shared_homes = {_policy_path(file): _policy_path(home) for file, home in mapping("sharedHomes").items()}
-    if missing := shared_homes.keys() - roots_by_file.keys():
-        raise ValueError("unknown shared-home files: " + ", ".join(sorted(missing)))
     references: dict[tuple[str, str], bool] = {}
     for edge in raw_edges:
         pair = edge["from"], edge["to"]
@@ -119,6 +110,21 @@ def _code_graph(roots_by_file: dict[str, str], raw_edges: list[dict], policy: di
                       "rewriteable": rewriteable, "ownership": ownership})
         if ownership:
             owners[target] += 1
+    inference = None
+    if infer_features:
+        from feature_inference import infer
+
+        policy, inference = infer(next(iter(roots_by_file.values())), edges)
+    roots = {path: {"id": path, "path": path} for path in sorted(set(roots_by_file.values()))}
+    for path, features in mapping("features").items():
+        if path not in roots:
+            raise ValueError(f"unknown scan policy root: {path}")
+        roots[path]["features"] = _paths(features, "features")
+    movable = _paths(policy.get("movable", []), "movable")
+    fixed = _paths(policy.get("fixed", []), "fixed")
+    shared_homes = {_policy_path(file): _policy_path(home) for file, home in mapping("sharedHomes").items()}
+    if missing := shared_homes.keys() - roots_by_file.keys():
+        raise ValueError("unknown shared-home files: " + ", ".join(sorted(missing)))
     files = []
     for file, root in sorted(roots_by_file.items()):
         path = PurePosixPath(file)
@@ -134,8 +140,9 @@ def _code_graph(roots_by_file: dict[str, str], raw_edges: list[dict], policy: di
         elif file in shared_homes:
             raise ValueError(f"shared-home file is fixed: {file}")
         files.append(entry)
-    return {"schemaVersion": 1, "caseSensitive": sys.platform not in {"darwin", "win32"},
-            "previewOnly": True, "roots": list(roots.values()), "files": files, "edges": edges}
+    graph = {"schemaVersion": 1, "caseSensitive": sys.platform not in {"darwin", "win32"},
+             "previewOnly": True, "roots": list(roots.values()), "files": files, "edges": edges}
+    return graph, inference
 
 
 def main(argv: list[str]) -> int:
@@ -145,11 +152,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--source-root", action="append", default=[], metavar="PATH",
                         help="Python import root relative to the checkout; repeat to override discovery")
     parser.add_argument("--policy", type=Path, help="Optional JSON placement policy for Python or TypeScript")
+    parser.add_argument("--infer-features", action="store_true",
+                        help="Preview feature boundaries from TypeScript Next.js App Router imports")
     parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
                         help="Mark a Terraform module as private; repeat for more modules")
     args = parser.parse_args(argv)
     root = Path.cwd().resolve()
     try:
+        if args.infer_features and (args.language != "typescript" or args.policy is not None):
+            raise ValueError("--infer-features requires a TypeScript scan without --policy")
+        inference = None
         directory = (root / args.directory).absolute()
         if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
             raise ValueError("scan directory must be a real directory inside the checkout")
@@ -178,12 +190,15 @@ def main(argv: list[str]) -> int:
                 scan_root = directory.relative_to(root).as_posix()
                 roots_by_file = dict.fromkeys(files, scan_root)
             diagnostics.extend(issues)
-            graph = _code_graph(roots_by_file, edges, _load_policy(args.policy))
+            graph, inference = _code_graph(roots_by_file, edges, _load_policy(args.policy), args.infer_features)
             from fractal_planner import plan
 
             preview = plan(graph)
         diagnostics.sort(key=lambda issue: (issue["file"], issue["line"], issue["reason"]))
-        print(json.dumps({"graph": graph, "preview": preview, "diagnostics": diagnostics}, indent=2))
+        report = {"graph": graph, "preview": preview, "diagnostics": diagnostics}
+        if inference is not None:
+            report["inference"] = inference
+        print(json.dumps(report, indent=2))
     except (OSError, SyntaxError, ValueError) as error:
         print(f"fractal-planner: {error}", file=sys.stderr)
         return 2
