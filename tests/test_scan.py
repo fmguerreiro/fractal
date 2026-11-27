@@ -176,6 +176,10 @@ class ScanTests(unittest.TestCase):
                 'export { first } from "../../components/first/screen"; '
                 'export { second } from "../../components/second/screen";'
             ),
+            "app/root-component/not-found.tsx": (
+                'export { root } from "../../root-component"; '
+                'export { screen } from "../../components/ambiguous/screen";'
+            ),
             "app/shared/not-found.tsx": 'export { art } from "../../components/login/art";',
             "app/login/page.tsx": 'export { login } from "../../components/login/screen";',
             "components/not-found/screen.tsx": 'export { art as screen } from "../login/art";',
@@ -183,6 +187,8 @@ class ScanTests(unittest.TestCase):
             "components/login/art.tsx": "export const art = 1;",
             "components/first/screen.tsx": "export const first = 1;",
             "components/second/screen.tsx": "export const second = 2;",
+            "root-component.tsx": "export const root = 3;",
+            "components/ambiguous/screen.tsx": "export const screen = 4;",
         }
         self.write("tsconfig.json", "{}")
         for name, source in sources.items():

@@ -45,8 +45,8 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
                     break
                 entries[folder].add((source, target))
 
-    def screen_in_scope(screen: PurePosixPath) -> bool:
-        return screen.suffix in _SCREEN_EXTENSIONS and screen.parent != scope and not in_router(screen)
+    def is_external_component(file: PurePosixPath) -> bool:
+        return file.suffix in _SCREEN_EXTENSIONS and not in_router(file)
 
     locality = {}
 
@@ -62,14 +62,16 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
         if not is_route(route):
             continue
         by_folder = defaultdict(list)
-        screens = sorted(screen for screen in targets if screen_in_scope(screen))
+        screens = sorted(screen for screen in targets if is_external_component(screen))
         for screen in screens:
-            if local_score(screen):
+            if screen.parent != scope and local_score(screen):
                 by_folder[screen.parent].append(screen)
         if route.stem == "not-found" and len(screens) == 1 and not by_folder:
             screen = screens[0]
-            if all(target == screen and source.stem == "not-found" and is_route(source)
-                   for source, target in entries[screen.parent]):
+            if screen.parent != scope and all(
+                target == screen and source.stem == "not-found" and is_route(source)
+                for source, target in entries[screen.parent]
+            ):
                 fallback[screen.parent].append({"route": str(route), "screen": str(screen)})
         scores = {folder: max(map(local_score, screens)) for folder, screens in by_folder.items()}
         strongest = max(scores.values(), default=0)
@@ -87,7 +89,7 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
             screen = PurePosixPath(origin["screen"])
             for target in sorted(imports.get(screen, ())):
                 folder = target.parent
-                if (not screen_in_scope(target) or folder in ancestors
+                if (folder == scope or not is_external_component(target) or folder in ancestors
                         or any(parent in features for parent in target.parents)):
                     continue
                 if entries[folder] == {(screen, target)} and local_score(target):
