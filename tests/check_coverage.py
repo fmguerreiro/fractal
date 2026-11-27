@@ -44,7 +44,8 @@ def measure(directory):
     run(*coverage, "run", "-m", "unittest", "discover", "-s", "tests", env=env)
     run(*coverage, "combine", "--quiet", env=env)
     report = directory / "python.json"
-    run(*coverage, "json", "--quiet", "-o", report, env=env)
+    sources = ",".join(str(ROOT / name) for name in PYTHON_BRANCH_FLOORS)
+    run(*coverage, "json", "--quiet", "--include", sources, "-o", report, env=env)
     python = json.loads(report.read_text())["files"]
     for name, floor in PYTHON_BRANCH_FLOORS.items():
         if name not in python:
