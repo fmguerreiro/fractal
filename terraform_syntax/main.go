@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -33,15 +34,104 @@ type issue struct {
 	Line   int    `json:"line"`
 	Reason string `json:"reason"`
 }
+type evidenceRef struct {
+	Parts []string `json:"parts"`
+	Line  int      `json:"line"`
+}
+
+type evidenceAttr struct {
+	Name        string        `json:"name"`
+	Hash        string        `json:"hash"`
+	Refs        []evidenceRef `json:"refs,omitempty"`
+	Static      *string       `json:"static,omitempty"`
+	Unsupported bool          `json:"unsupported,omitempty"`
+}
+
+type evidenceBlock struct {
+	Type   string         `json:"type"`
+	Labels []string       `json:"labels"`
+	Line   int            `json:"line"`
+	Attrs  []evidenceAttr `json:"attrs,omitempty"`
+}
+
+func (doc *document) evidenceBody(body *hclsyntax.Body, prefix string, data []byte, attrs *[]evidenceAttr) {
+	names := make([]string, 0, len(body.Attributes))
+	for name := range body.Attributes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		attr := body.Attributes[name]
+		path := prefix + name
+		span := attr.Expr.Range()
+		hash := fmt.Sprintf("%x", sha256.Sum256(data[span.Start.Byte:span.End.Byte]))
+		item := evidenceAttr{Name: path, Hash: hash}
+		if path == "lifecycle.ignore_changes" {
+			// These traversals name fields on the current resource.
+			*attrs = append(*attrs, item)
+			continue
+		}
+		if prefix == "" && name == "alias" {
+			if template, ok := attr.Expr.(*hclsyntax.TemplateExpr); ok && len(template.Parts) == 1 {
+				if literal, ok := template.Parts[0].(*hclsyntax.LiteralValueExpr); ok && literal.Val.Type() == cty.String && literal.Val.IsKnown() && !literal.Val.IsNull() {
+					value := literal.Val.AsString()
+					item.Static = &value
+				}
+			}
+		}
+		if prefix == "" && name == "provider" {
+			traversal, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr)
+			item.Unsupported = !ok || len(traversal.Traversal) < 1 || len(traversal.Traversal) > 2
+			if ok && len(traversal.Traversal) == 2 {
+				_, attribute := traversal.Traversal[1].(hcl.TraverseAttr)
+				item.Unsupported = item.Unsupported || !attribute
+			}
+		}
+		for _, traversal := range attr.Expr.Variables() {
+			ref := evidenceRef{Line: traversal.SourceRange().Start.Line}
+			for _, part := range traversal {
+				switch step := part.(type) {
+				case hcl.TraverseRoot:
+					ref.Parts = append(ref.Parts, step.Name)
+				case hcl.TraverseAttr:
+					ref.Parts = append(ref.Parts, step.Name)
+				case hcl.TraverseIndex:
+					ref.Parts = append(ref.Parts, "[]")
+				}
+			}
+			item.Refs = append(item.Refs, ref)
+		}
+		*attrs = append(*attrs, item)
+	}
+	for _, block := range body.Blocks {
+		if block.Type == "dynamic" {
+			doc.Issues = append(doc.Issues, issue{block.DefRange().Start.Line, "dynamic block iterator scope is not indexed"})
+			continue
+		}
+		span := block.Range()
+		hash := fmt.Sprintf("%x", sha256.Sum256(data[span.Start.Byte:span.End.Byte]))
+		*attrs = append(*attrs, evidenceAttr{Name: "@block." + prefix + block.Type, Hash: hash})
+		doc.evidenceBody(block.Body, prefix+block.Type+".", data, attrs)
+	}
+}
+
+func (doc *document) collectEvidence(body *hclsyntax.Body, data []byte) {
+	for _, block := range body.Blocks {
+		item := evidenceBlock{Type: block.Type, Labels: block.Labels, Line: block.DefRange().Start.Line}
+		doc.evidenceBody(block.Body, "", data, &item.Attrs)
+		doc.Blocks = append(doc.Blocks, item)
+	}
+}
 
 type document struct {
-	Path   string  `json:"path"`
-	Hash   string  `json:"hash"`
-	Test   bool    `json:"test"`
-	Root   bool    `json:"root,omitempty"`
-	Calls  []call  `json:"calls,omitempty"`
-	Assets []asset `json:"assets,omitempty"`
-	Issues []issue `json:"issues,omitempty"`
+	Path   string          `json:"path"`
+	Hash   string          `json:"hash"`
+	Test   bool            `json:"test"`
+	Root   bool            `json:"root,omitempty"`
+	Calls  []call          `json:"calls,omitempty"`
+	Assets []asset         `json:"assets,omitempty"`
+	Issues []issue         `json:"issues,omitempty"`
+	Blocks []evidenceBlock `json:"blocks,omitempty"`
 }
 
 func (doc *document) scanCalls(body hcl.Body, label string, isJSON bool) {
@@ -174,7 +264,7 @@ func opaqueJSON(value any) bool {
 	return false
 }
 
-func scan(root, path string) (document, error) {
+func scan(root, path string, evidence bool) (document, error) {
 	doc := document{Path: path, Test: strings.HasSuffix(path, ".tftest.hcl") || strings.HasSuffix(path, ".tftest.json")}
 	data, err := os.ReadFile(filepath.Join(root, path))
 	if err != nil {
@@ -222,6 +312,9 @@ func scan(root, path string) (document, error) {
 		}
 	}
 	if body, ok := file.Body.(*hclsyntax.Body); ok {
+		if evidence && !doc.Test {
+			doc.collectEvidence(body, data)
+		}
 		doc.scanNative(body)
 	} else {
 		var value any
@@ -234,15 +327,16 @@ func scan(root, path string) (document, error) {
 
 func run() error {
 	var request struct {
-		Root  string
-		Paths []string
+		Root     string
+		Paths    []string
+		Evidence bool
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&request); err != nil {
 		return err
 	}
 	docs := make([]document, 0, len(request.Paths))
 	for _, path := range request.Paths {
-		doc, err := scan(request.Root, path)
+		doc, err := scan(request.Root, path, request.Evidence)
 		if err != nil {
 			return err
 		}

@@ -156,11 +156,15 @@ def main(argv: list[str]) -> int:
                         help="Preview feature boundaries from TypeScript Next.js App Router imports")
     parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
                         help="Mark a Terraform module as private; repeat for more modules")
+    parser.add_argument("--recommend", action="store_true",
+                        help="Review Terraform resource grouping and repeated components")
     args = parser.parse_args(argv)
     root = Path.cwd().resolve()
     try:
         if args.infer_features and (args.language != "typescript" or args.policy is not None):
             raise ValueError("--infer-features requires a TypeScript scan without --policy")
+        if args.recommend and args.language != "terraform":
+            raise ValueError("--recommend requires Terraform")
         inference = None
         directory = (root / args.directory).absolute()
         if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
@@ -170,7 +174,8 @@ def main(argv: list[str]) -> int:
                 raise ValueError("--policy and --source-root are only for code scans")
             from terraform_adapter import run
 
-            report = run(root, directory, args.allow_move, False)
+            report = run(root, directory, args.allow_move, False, args.recommend)
+            terraform_recommendations = report.get("recommendations")
             graph = {key: report[key] for key in ("modules", "calls")}
             diagnostics = report["diagnostics"]
             preview = {key: report[key] for key in ("moves", "pinned")}
@@ -198,6 +203,8 @@ def main(argv: list[str]) -> int:
         report = {"graph": graph, "preview": preview, "diagnostics": diagnostics}
         if inference is not None:
             report["inference"] = inference
+        if args.recommend:
+            report["recommendations"] = terraform_recommendations
         print(json.dumps(report, indent=2))
     except (OSError, SyntaxError, ValueError) as error:
         print(f"fractal-planner: {error}", file=sys.stderr)

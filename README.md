@@ -111,11 +111,14 @@ Run from the Terraform project's checkout root. This mode requires Go 1.23 or ne
 python3 /path/to/fractal/fractal_planner.py scan terraform infra
 python3 /path/to/fractal/fractal_planner.py scan terraform infra --allow-move infra/modules/helper
 python3 /path/to/fractal/fractal_planner.py infra --terraform --allow-move infra/modules/helper --apply
+python3 /path/to/fractal/fractal_planner.py scan terraform infra --recommend
 ```
 
 The scan lists modules and local calls, including test calls. `--allow-move` marks a module as private and confirms that no external caller uses its current path. A private module with one production caller can move as a directory into that caller's `modules/`. Fractal rewrites local `source` strings throughout the checkout, including calls from tests, without changing module labels or resource addresses.
 
 Deployment roots, shared modules, and paths found in documentation or scripts stay put. Fractal refuses moves when it cannot verify paths, including dynamic file reads or indirect asset references that could change. It never runs Terraform, accesses a backend, or migrates state. Review the source diff, rerun `terraform init` for affected roots, then validate and inspect a Terraform plan before deploying.
+
+`--recommend` adds read-only resource grouping evidence and reviews connected components across sibling environment roots. Extraction suggestions require human review: candidate inputs, outputs, provider wiring, state addresses, instance keys, and lifecycle behavior are not verified. Incomplete or unsupported roots are reported instead of being recommended. The report contains names and locations, not configuration values; no Terraform commands run.
 
 ## Run the checks
 

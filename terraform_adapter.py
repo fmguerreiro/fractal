@@ -57,10 +57,10 @@ def _root_marker(name: str) -> bool:
     )
 
 
-def _scan(root: Path, paths: list[Path]) -> list[dict]:
+def _scan(root: Path, paths: list[Path], evidence: bool = False) -> list[dict]:
     if not paths:
         return []
-    request = json.dumps({"root": str(root), "paths": [p.as_posix() for p in paths]})
+    request = json.dumps({"root": str(root), "paths": [p.as_posix() for p in paths], "evidence": evidence})
     try:
         run = subprocess.run(["go", "run", "-mod=readonly", "."], cwd=_SYNTAX, input=request,
                              text=True, capture_output=True, check=False, env={**os.environ, "GOWORK": "off"})
@@ -255,7 +255,7 @@ def _apply(root: Path, orig: dict[Path, bytes], revised: dict[Path, bytes], move
         raise
 
 
-def run(root: Path, directory: Path, allow_move: list[str], apply: bool) -> dict:
+def run(root: Path, directory: Path, allow_move: list[str], apply: bool, recommend: bool = False) -> dict:
     root = root.resolve()
     scope = (root / directory).resolve()
     if not scope.is_relative_to(root) or not scope.is_dir() or _norm(root / directory) != scope:
@@ -300,7 +300,7 @@ def run(root: Path, directory: Path, allow_move: list[str], apply: bool) -> dict
         raise ValueError(f"no Terraform modules under {scope}")
     if missing := approved - scoped:
         raise ValueError("--allow-move is not a module: " + ", ".join(map(str, sorted(missing))))
-    docs = _scan(root, configurations)
+    docs = _scan(root, configurations, recommend)
     diagnostics = []
 
     def warn(file: Path, line: int, reason: str):
@@ -337,7 +337,8 @@ def run(root: Path, directory: Path, allow_move: list[str], apply: bool) -> dict
                 continue
             target = _norm(owner / source)
             if target not in modules or (root / owner / source).resolve() != root / target:
-                warn(file, call["line"], f"local module source does not resolve to an indexed directory: {source}")
+                reason = "local module source does not resolve to an indexed directory"
+                warn(file, call["line"], reason if recommend else f"{reason}: {source}")
                 continue
             references.append(Reference(file, owner, target, call["label"], call["line"],
                                         call["start"], call["end"], doc["test"]))
@@ -378,6 +379,10 @@ def run(root: Path, directory: Path, allow_move: list[str], apply: bool) -> dict
         "pinned": [{"id": module.as_posix(), "reason": reason} for module, reason in sorted(pins.items())],
         "diagnostics": diagnostics,
     }
+    if recommend:
+        from terraform_recommend import recommend_layout
+
+        result["recommendations"] = recommend_layout(docs, scoped, links, unindexed, diagnostics)
     if apply:
         result["rewritten"] = []
         if moves:
