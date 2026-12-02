@@ -45,7 +45,7 @@ python3 /path/to/fractal/fractal_planner.py scan terraform infra
 
 The report contains `graph`, `preview` (moves and reasons files stay put), and `diagnostics`.
 
-For TypeScript scans, install Node.js and run `npm ci --ignore-scripts` in the Fractal checkout. The scanner uses Fractal's compiler and reads the scanned project's `tsconfig.json` to resolve imports.
+For TypeScript or JavaScript scans, install Node.js and run `npm ci --ignore-scripts` in the Fractal checkout. Fractal uses `tsconfig.json` or, if absent, `jsconfig.json`. A directory with `next.config.*` can also be scanned with default import settings.
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
@@ -75,7 +75,36 @@ Python and TypeScript scans propose no moves by default. Pass `--policy path/to/
 }
 ```
 
-`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, JavaScript files, and Python package initializers remain fixed.
+`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, and Python package initializers remain fixed.
+
+### Review a proposed commit
+
+Run from the root of the project being committed. Use the source directory
+that includes the relevant imports or Terraform modules.
+
+```sh
+python3 -B /path/to/fractal/fractal_planner.py check-commit typescript web
+python3 -B /path/to/fractal/fractal_planner.py check-commit python backend --policy layout.json
+python3 -B /path/to/fractal/fractal_planner.py check-commit terraform infra
+```
+
+Fractal reads the active Git index, not working-tree edits. It reports moves
+for changed source files. TypeScript and JavaScript use Next.js feature
+inference unless you supply `--policy`. Python requires a policy and accepts
+`--source-root`.
+Terraform reports groups involving changed files and possible shared-module
+extraction involving changed modules. It does not run Terraform or touch state.
+
+For a selective commit, pass `--patch` and pipe the exact draft from
+`draft.diff(silent=True)` into standard input. Fractal applies it to `HEAD`
+in a temporary index and object store. If the draft omits changes such as
+binary replacements, Fractal skips it rather than reviewing a partial commit.
+
+Suggestions and scan warnings go to standard error. Neither blocks a commit
+or changes project files or staging. Git may refresh timestamps on objects
+or split-index metadata it already has. Empty output means no suggestion, not
+that a proposed move is safe. Untracked files are not part of the scan, and
+symbolic links and submodules are not followed.
 
 ### Supply your own graph
 

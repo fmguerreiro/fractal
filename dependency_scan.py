@@ -68,11 +68,16 @@ def _inventory(root: Path, directory: Path, suffixes: set[str]) -> tuple[list[st
     return sorted(files), diagnostics
 
 
-def _run_typescript(root: Path, directory: Path, files: list[str]) -> tuple[list[dict], list[dict]]:
-    config = directory / "tsconfig.json"
-    if not config.is_file() or config.is_symlink():
-        raise ValueError(f"expected tsconfig.json in {directory.relative_to(root)}")
-    request = {"root": str(root), "config": config.relative_to(root).as_posix(), "files": files}
+def _run_typescript(root: Path, directory: Path, files: list[str], *, snapshot: bool) -> tuple[list[dict], list[dict]]:
+    configs = (directory / "tsconfig.json", directory / "jsconfig.json")
+    config = next((path for path in configs if path.exists() or path.is_symlink()), None)
+    if config is None:
+        if not any(path.is_file() and not path.is_symlink() for path in directory.glob("next.config.*")):
+            raise ValueError(f"expected tsconfig.json, jsconfig.json, or next.config.* in {directory.relative_to(root)}")
+    elif not config.is_file() or config.is_symlink():
+        raise ValueError(f"expected a regular configuration file: {config.relative_to(root)}")
+    request = {"root": str(root), "directory": str(directory), "config": str(config) if config else None,
+               "files": files, "snapshot": snapshot}
     helper = Path(__file__).with_name("typescript_scan.js")
     try:
         result = subprocess.run(["node", helper], input=json.dumps(request), capture_output=True,
@@ -128,7 +133,7 @@ def _code_graph(roots_by_file: dict[str, str], raw_edges: list[dict], policy: di
     files = []
     for file, root in sorted(roots_by_file.items()):
         path = PurePosixPath(file)
-        eligible = (path.suffix in {".py", ".ts", ".tsx"} and not file.endswith(".d.ts")
+        eligible = (path.suffix in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"} and not file.endswith(".d.ts")
                     and path.name not in {"__init__.py", "__main__.py"} and _owns(file))
         opted_in = (file in shared_homes or any(_within(file, p) for p in movable)
                     or any(_within(file, p) for p in roots[root].get("features", [])))
@@ -158,6 +163,7 @@ def main(argv: list[str]) -> int:
                         help="Mark a Terraform module as private; repeat for more modules")
     parser.add_argument("--recommend", action="store_true",
                         help="Review Terraform resource grouping and repeated components")
+    parser.add_argument("--candidate-snapshot", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     root = Path.cwd().resolve()
     try:
@@ -191,7 +197,7 @@ def main(argv: list[str]) -> int:
 
                 roots_by_file, edges, issues = discover(root, directory, files, args.source_root)
             else:
-                edges, issues = _run_typescript(root, directory, files)
+                edges, issues = _run_typescript(root, directory, files, snapshot=args.candidate_snapshot)
                 scan_root = directory.relative_to(root).as_posix()
                 roots_by_file = dict.fromkeys(files, scan_root)
             diagnostics.extend(issues)

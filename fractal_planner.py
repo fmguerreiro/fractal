@@ -404,6 +404,10 @@ def main(argv: list[str] | None = None) -> int:
         from dependency_scan import main as scan
 
         return scan(args_list[1:])
+    if args_list[:1] == ["check-commit"]:
+        from commit_advice import main as check_commit
+
+        return check_commit(args_list[1:])
     parser = argparse.ArgumentParser(
         description="Plan file or Terraform module placement, or apply checked moves."
     )

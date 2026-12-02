@@ -14,18 +14,32 @@ function compiler() {
   return require(entry);
 }
 
-function scan({ root, config, files }) {
-  const configPath = path.resolve(root, config);
-  const directory = path.dirname(configPath);
+function projectHost(sys, root) {
+  function inside(file) {
+    const relative = path.relative(root, file);
+    return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  }
+  return {
+    useCaseSensitiveFileNames: sys.useCaseSensitiveFileNames,
+    fileExists: file => inside(file) && sys.fileExists(file),
+    directoryExists: directory => inside(directory) && sys.directoryExists(directory),
+    readFile: file => inside(file) ? sys.readFile(file) : undefined,
+    realpath: file => inside(file) ? sys.realpath(file) : file,
+    readDirectory: () => [], // The scanner uses its own source inventory.
+  };
+}
+
+function scan({ root, directory, config, files, snapshot }) {
   const ts = compiler();
+  const host = snapshot ? projectHost(ts.sys, root) : ts.sys;
   const message = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
-  const loaded = ts.readConfigFile(configPath, ts.sys.readFile);
+  const loaded = config ? ts.readConfigFile(config, host.readFile) : { config: {} };
   if (loaded.error) throw new Error(message(loaded.error));
-  const parsed = ts.parseJsonConfigFileContent(loaded.config, ts.sys, directory, undefined, configPath);
+  const parsed = ts.parseJsonConfigFileContent(loaded.config, host, directory, undefined, config ?? undefined);
   const errors = parsed.errors.filter(diagnostic => diagnostic.code !== 18003);
   if (errors.length) throw new Error(errors.map(message).join('\n'));
   const options = parsed.options;
-  const canonical = ts.sys.useCaseSensitiveFileNames ? name => name : name => name.toLowerCase();
+  const canonical = host.useCaseSensitiveFileNames ? name => name : name => name.toLowerCase();
   const cache = ts.createModuleResolutionCache(directory, canonical, options);
   const typeCache = ts.createTypeReferenceDirectiveResolutionCache(directory, canonical, options, cache.getPackageJsonInfoCache());
   const indexed = new Map(files.map(file => [canonical(path.resolve(root, file)), file]));
@@ -40,8 +54,8 @@ function scan({ root, config, files }) {
     const absolute = path.resolve(root, file);
     const text = fs.readFileSync(absolute, 'utf8');
     const source = ts.createSourceFile(absolute, text, ts.ScriptTarget.Latest, true);
-    source.impliedNodeFormat = ts.getImpliedNodeFormatForFile(absolute, cache.getPackageJsonInfoCache(), ts.sys, options);
-    const supported = /(?<!\.d)\.tsx?$/.test(file);
+    source.impliedNodeFormat = ts.getImpliedNodeFormatForFile(absolute, cache.getPackageJsonInfoCache(), host, options);
+    const supported = /\.(?:jsx?|mjs|cjs)$|(?<!\.d)\.tsx?$/.test(file);
     const references = new Map();
     function warn(position, reason) {
       const line = source.getLineAndCharacterOfPosition(position).line + 1;
@@ -68,7 +82,7 @@ function scan({ root, config, files }) {
         return;
       }
       const mode = ts.getModeForUsageLocation(source, literal, options);
-      const result = ts.resolveModuleName(literal.text, absolute, options, ts.sys, cache, undefined, mode);
+      const result = ts.resolveModuleName(literal.text, absolute, options, host, cache, undefined, mode);
       observe(result.resolvedModule?.resolvedFileName, literal.text, position,
               rewriteable && ts.isStringLiteral(literal));
     }
@@ -97,11 +111,11 @@ function scan({ root, config, files }) {
     for (const diagnostic of source.parseDiagnostics) warn(diagnostic.start ?? 0, message(diagnostic));
     for (const reference of source.referencedFiles) {
       const target = path.resolve(path.dirname(absolute), reference.fileName);
-      if (ts.sys.fileExists(target)) observe(target, reference.fileName, reference.pos, false);
+      if (host.fileExists(target)) observe(target, reference.fileName, reference.pos, false);
       else warn(reference.pos, `unresolved triple-slash path: ${reference.fileName}`);
     }
     for (const reference of source.typeReferenceDirectives) {
-      const result = ts.resolveTypeReferenceDirective(reference.fileName, absolute, options, ts.sys,
+      const result = ts.resolveTypeReferenceDirective(reference.fileName, absolute, options, host,
                                                       undefined, typeCache, reference.resolutionMode);
       observe(result.resolvedTypeReferenceDirective?.resolvedFileName, reference.fileName, reference.pos, false);
     }
