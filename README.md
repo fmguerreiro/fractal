@@ -63,6 +63,27 @@ Fractal also looks one import past selected screens that meet this dependency ru
 
 The `inference` report lists suggested folders and their route imports. For a folder found one import deeper, `via` names the screen that imported it. Fractal leaves router files, their direct imports, the deeper folder's entry component, and existing subfolders whose files import one another in place. It reports references from outside a feature rather than guessing a shared destination. Use an explicit policy to choose boundaries or shared homes yourself.
 
+### Find export split candidates
+
+With Next.js 16.4 or newer, capture and export a Turbopack snapshot from the app directory:
+
+```sh
+npx next analyze --output --snapshot fractal
+npx next analyze export --snapshot fractal > bundle-graph.jsonl
+```
+
+From the Turbopack project root, scan the app's source tree from the same revision. Replace `web` with the app directory, or use `.` if the app is at the root.
+
+```sh
+python3 /path/to/fractal/fractal_planner.py scan typescript web --bundle-analysis web/bundle-graph.jsonl
+```
+
+The bundle report includes source symlinked into the app from elsewhere in the checkout and reports the target's real project-relative path. Links outside the checkout are skipped. Placement scans still skip symlinks.
+
+`exportSplits` groups a file's exports by the App Router pages that import them, including imports from parent layouts and named re-exports. It ranks files by the most uncompressed client JavaScript bytes attributed to the file on any of those pages. `--min-split-bytes` sets the cutoff (default: 1,024 bytes).
+
+Treat the report as a shortlist. Fractal follows source imports; a value import mentioned only in a type can still show up in a group. The analyzer reports bytes for the file, not for individual exports, first load, or predicted savings. Fractal skips ambiguous uses such as namespaces, wildcard re-exports, and dynamic imports. It does not scan parallel or intercepted routes, prove that exports can be separated safely, or change files.
+
 ### Preview moves with a policy
 
 Python and TypeScript scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
