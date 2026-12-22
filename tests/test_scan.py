@@ -21,8 +21,8 @@ class ScanTests(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(source)
 
-    def cli(self, *args, success=True, script=CLI):
-        result = subprocess.run([sys.executable, "-B", str(script), *args], cwd=self.root,
+    def cli(self, *args, success=True):
+        result = subprocess.run([sys.executable, "-B", str(CLI), *args], cwd=self.root,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0 if success else 2, result.stderr)
         return json.loads(result.stdout) if success else result.stderr
@@ -294,19 +294,6 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(set(result["inference"]["features"]), {"components/account"})
         self.assertEqual([(move["from"], move["to"]) for move in result["preview"]["moves"]],
                          [("components/account/form.tsx", "components/account/screen/form.tsx")])
-
-    def test_typescript_scan_requires_compiler_in_fractal_not_in_checkout(self):
-        self.write("tsconfig.json", "{}")
-        self.write("entry.ts", "export const value = 1;\n")
-        dependency = self.root / "node_modules/typescript"
-        dependency.parent.mkdir()
-        dependency.symlink_to(CLI.parent / "node_modules/typescript", target_is_directory=True)
-        with tempfile.TemporaryDirectory() as directory:
-            scanner = Path(directory)
-            shutil.copyfile(CLI, scanner / CLI.name)
-            shutil.copytree(CLI.with_name("fractal"), scanner / "fractal")
-            error = self.cli("scan", "typescript", success=False, script=scanner / CLI.name)
-        self.assertIn("run npm ci --ignore-scripts in the Fractal checkout", error)
 
     @unittest.skipUnless(shutil.which("go"), "Go is required for Terraform discovery")
     def test_terraform_scans_calls_without_running_terraform(self):

@@ -19,9 +19,14 @@ def main() -> int:
     if arguments[:1] == ["check-commit"]:
         return commit_advice.main(arguments[1:])
     parser = argparse.ArgumentParser(
-        description="Plan file or Terraform module placement, or apply checked moves."
+        prog="fractal",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Plan file or Terraform module placement, or apply checked moves.",
+        epilog="commands:\n"
+               "  fractal scan --help          discover dependencies and preview moves\n"
+               "  fractal check-commit --help  review the layout of a proposed Git commit",
     )
-    parser.add_argument("graph", help="Graph JSON path, -, or Terraform directory. See 'scan --help'.")
+    parser.add_argument("graph", help="Graph JSON path, -, or Terraform directory")
     parser.add_argument("--apply", action="store_true", help="Write checked moves and reference updates")
     parser.add_argument("--terraform", action="store_true", help="Scan Terraform modules instead of loading a graph")
     parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
@@ -30,7 +35,7 @@ def main() -> int:
     try:
         print(json.dumps(_place(args), indent=2))
     except (ValueError, OSError, SyntaxError) as error:
-        print(f"fractal-planner: {error}", file=sys.stderr)
+        print(f"fractal: {error}", file=sys.stderr)
         return 2
     return 0
 

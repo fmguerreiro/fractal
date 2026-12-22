@@ -9,6 +9,17 @@ Fractal reads your imports and shows where each file should live: beside the cod
 
 It scans TypeScript, JavaScript, Python and Terraform.
 
+## Install
+
+With Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) (or use `pipx install` instead):
+
+```sh
+uv tool install git+https://github.com/fmguerreiro/fractal
+```
+
+- **TypeScript and JavaScript scans** need Node.js and Fractal's own copy of the compiler: `npm install --prefix ~/.cache/fractal --ignore-scripts typescript@5.9.3`
+- **Terraform scans** need Go 1.23 or newer, but not Terraform or cloud credentials.
+
 ## Example
 
 ```text
@@ -24,7 +35,7 @@ src/              src/
                       └── Button.py         used by Form.py and Home.py
 ```
 
-With Python 3.10 or newer, clone this repository and try it. The demo works in a temporary directory, and `Login.py` prints `modal-button` both times:
+To run this example, clone the repository. The demo works in a temporary directory, and `Login.py` prints `modal-button` both times:
 
 ```sh
 python3 examples/demo.py before
@@ -37,23 +48,21 @@ Run Fractal from the root of your project's checkout, replacing `web`, `backend`
 
 ```sh
 # Next.js App Router: infer features and preview moves
-python3 /path/to/fractal/fractal_planner.py scan typescript web --infer-features
+fractal scan typescript web --infer-features
 
 # Python, or other TypeScript and JavaScript: choose what can move
-python3 /path/to/fractal/fractal_planner.py scan python backend --policy layout.json
+fractal scan python backend --policy layout.json
 
 # Terraform: preview moving a module you know is private
-python3 /path/to/fractal/fractal_planner.py scan terraform infra --allow-move infra/modules/helper
+fractal scan terraform infra --allow-move infra/modules/helper
 
 # Review staged changes before committing
-python3 /path/to/fractal/fractal_planner.py check-commit typescript web
+fractal check-commit typescript web
 ```
 
 An import doesn't prove who owns a file, so you decide what can move. Without `--infer-features`, `--policy` or `--allow-move`, a scan proposes no moves. A [policy](docs/reference.md#preview-moves-with-a-policy) is a short JSON file.
 
 In Python, files used only by `login.py` go in `_login/`, because a `login/` folder would share its import name.
-
-TypeScript and JavaScript scans need Node.js and `npm ci --ignore-scripts` run in the Fractal checkout. Terraform scans need Go 1.23 or newer, but not Terraform or cloud credentials.
 
 Scan output is preview only. To make the moves, supply a [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript, or use [`--apply` for Terraform](docs/reference.md#terraform). Review the diff and run your tests afterwards.
 

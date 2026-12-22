@@ -5,14 +5,14 @@
 Run from the project checkout root. No graph file or placement policy is needed to see dependencies.
 
 ```sh
-python3 /path/to/fractal/fractal_planner.py scan typescript web
-python3 /path/to/fractal/fractal_planner.py scan python backend
-python3 /path/to/fractal/fractal_planner.py scan terraform infra
+fractal scan typescript web
+fractal scan python backend
+fractal scan terraform infra
 ```
 
 The report contains `graph`, `preview` (moves and reasons files stay put), and `diagnostics`.
 
-For TypeScript or JavaScript scans, install Node.js and run `npm ci --ignore-scripts` in the Fractal checkout. Fractal uses `tsconfig.json` or, if absent, `jsconfig.json`. A directory with `next.config.*` can also be scanned with default import settings.
+TypeScript and JavaScript scans need the [compiler install](../README.md#install). Fractal uses `tsconfig.json` or, if absent, `jsconfig.json`. A directory with `next.config.*` can also be scanned with default import settings.
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
@@ -21,7 +21,7 @@ Code scans index references in tests as well as production files, but tests do n
 ### Infer feature boundaries
 
 ```sh
-python3 /path/to/fractal/fractal_planner.py scan typescript web --infer-features
+fractal scan typescript web --infer-features
 ```
 
 For Next.js App Router projects, Fractal starts from `page`, `layout`, and `not-found` files in `app/` or `src/app/`, excluding folders prefixed with `_`. It skips a candidate component if ordinary files in more than one directory outside the component's own folder import it. Next.js routing files such as `loading` and `error` don't count toward reuse, but ordinary files colocated with routes do. Fractal ranks the remaining candidates by how many dependencies they reach without leaving their folders. Candidates normally need at least one dependency beside the component or directly in its private folder, such as `snapshot/request.ts` for `Snapshot.tsx`. Ties are skipped.
@@ -42,7 +42,7 @@ npx next analyze export --snapshot fractal > bundle-graph.jsonl
 From the Turbopack project root, scan the app's source tree from the same revision. Replace `web` with the app directory, or use `.` if the app is at the root.
 
 ```sh
-python3 /path/to/fractal/fractal_planner.py scan typescript web --bundle-analysis web/bundle-graph.jsonl
+fractal scan typescript web --bundle-analysis web/bundle-graph.jsonl
 ```
 
 The bundle report includes source symlinked into the app from elsewhere in the checkout and reports the target's real project-relative path. Links outside the checkout are skipped. Placement scans still skip symlinks.
@@ -71,10 +71,10 @@ Run from the root of the project being committed. Use the source directory
 that includes the relevant imports or Terraform modules.
 
 ```sh
-python3 -B /path/to/fractal/fractal_planner.py check-commit typescript web
-python3 -B /path/to/fractal/fractal_planner.py check-commit python backend --policy layout.json
-python3 -B /path/to/fractal/fractal_planner.py check-commit terraform infra
-python3 -B /path/to/fractal/fractal_planner.py check-commit terraform infra --base HEAD
+fractal check-commit typescript web
+fractal check-commit python backend --policy layout.json
+fractal check-commit terraform infra
+fractal check-commit terraform infra --base HEAD
 ```
 
 By default Fractal checks what is staged. `--base HEAD` checks every
@@ -104,7 +104,7 @@ not followed.
 Supply a JSON graph with `schemaVersion: 1`, `caseSensitive`, `roots`, `files`, and `edges`; see the [before graph](../tests/fixtures/login-before.json). Give each file an ID, path, source root, and placement policy: `fixed` for an entry point or public file, `private` for a sole owner's file, or `shareable` for a file with multiple owners. An edge names its consumer (`from`), dependency (`to`), kind, and whether the reference is resolved and rewriteable. Set `ownership: false` when a reference, such as a test import, must be updated but does not own its dependency.
 
 ```sh
-python3 fractal_planner.py path/to/graph.json
+fractal path/to/graph.json
 ```
 
 Graph mode prints moves and reasons for pinned files without scanning the checkout. Include runtime, build, and resource references when they constrain a move; unresolved or unrewriteable references pin affected files.
@@ -120,7 +120,7 @@ Without `features`, placement is file-based: a `private` file needs one consumer
 To apply checked moves, run from the project root with a graph file inside that root:
 
 ```sh
-python3 /path/to/fractal/fractal_planner.py path/to/graph.json --apply
+fractal path/to/graph.json --apply
 ```
 
 Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`, Node.js, and a local `node_modules/typescript`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
@@ -132,10 +132,10 @@ New Python folders have no `__init__.py`. If you build with setuptools' `find_pa
 Run from the Terraform project's checkout root. This mode requires Go 1.23 or newer to run the HashiCorp Configuration Language parser; it does not need Terraform or cloud credentials to scan or edit source.
 
 ```sh
-python3 /path/to/fractal/fractal_planner.py scan terraform infra
-python3 /path/to/fractal/fractal_planner.py scan terraform infra --allow-move infra/modules/helper
-python3 /path/to/fractal/fractal_planner.py infra --terraform --allow-move infra/modules/helper --apply
-python3 /path/to/fractal/fractal_planner.py scan terraform infra --recommend
+fractal scan terraform infra
+fractal scan terraform infra --allow-move infra/modules/helper
+fractal infra --terraform --allow-move infra/modules/helper --apply
+fractal scan terraform infra --recommend
 ```
 
 The scan lists modules and local calls, including test calls. `--allow-move` marks a module as private and confirms that no external caller uses its current path. A private module with one production caller can move as a directory into that caller's `modules/`. Fractal rewrites local `source` strings throughout the checkout, including calls from tests, without changing module labels or resource addresses.

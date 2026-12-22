@@ -14,8 +14,8 @@ from fractal.typescript.export_splits import suggest
 from fractal.typescript.scan import discover as discover_typescript
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="fractal_planner.py scan", description="Discover dependencies and preview moves without writing project files.")
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="fractal scan", description="Discover dependencies and preview moves without writing project files.")
     parser.add_argument("language", choices=("typescript", "python", "terraform"))
     parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
     parser.add_argument("--source-root", action="append", default=[], metavar="PATH",
@@ -31,8 +31,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="Mark a Terraform module as private; repeat for more modules")
     parser.add_argument("--recommend", action="store_true",
                         help="Review Terraform resource grouping and repeated components")
-    parser.add_argument("--candidate-snapshot", action="store_true", help=argparse.SUPPRESS)
-    return parser
+    return parser.parse_args(argv)
 
 
 def _check_options(args: argparse.Namespace) -> None:
@@ -62,7 +61,7 @@ def _scan_terraform(root: Path, directory: Path, args: argparse.Namespace) -> di
     return report
 
 
-def _scan_code(root: Path, directory: Path, args: argparse.Namespace) -> dict:
+def _scan_code(root: Path, directory: Path, args: argparse.Namespace, snapshot: bool) -> dict:
     if args.allow_move or (args.source_root and args.language != "python"):
         raise ValueError("--allow-move requires Terraform; --source-root requires Python")
     bundle = args.bundle_analysis
@@ -73,11 +72,12 @@ def _scan_code(root: Path, directory: Path, args: argparse.Namespace) -> dict:
     if args.language == "python":
         roots_by_file, edges, issues = discover_python(root, directory, files, args.source_root)
     else:
-        scanned = discover_typescript(root, directory, files, snapshot=args.candidate_snapshot,
+        scanned = discover_typescript(root, directory, files, snapshot=snapshot,
                                       collect_symbols=bundle is not None, linked_files=linked_files)
         edges, issues = scanned["edges"], scanned["diagnostics"]
         roots_by_file = dict.fromkeys(files, directory.relative_to(root).as_posix())
-    graph, inference = code_graph.build(roots_by_file, edges, code_graph.load_policy(args.policy), args.infer_features)
+    policy = code_graph.load_policy(root / args.policy if args.policy is not None else None)
+    graph, inference = code_graph.build(roots_by_file, edges, policy, args.infer_features)
     report = {"graph": graph, "preview": plan(graph), "diagnostics": _sort_diagnostics(diagnostics + issues)}
     if inference is not None:
         report["inference"] = inference
@@ -88,17 +88,23 @@ def _scan_code(root: Path, directory: Path, args: argparse.Namespace) -> dict:
     return report
 
 
+def report(root: Path, args: argparse.Namespace, snapshot: bool = False) -> dict:
+    """Scan below root; a snapshot scan reads nothing outside it."""
+    root = root.resolve()
+    _check_options(args)
+    directory = (root / args.directory).absolute()
+    if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
+        raise ValueError("scan directory must be a real directory inside the checkout")
+    if args.language == "terraform":
+        return _scan_terraform(root, directory, args)
+    return _scan_code(root, directory, args, snapshot)
+
+
 def main(argv: list[str]) -> int:
-    args = _parser().parse_args(argv)
-    root = Path.cwd().resolve()
+    args = parse_args(argv)
     try:
-        _check_options(args)
-        directory = (root / args.directory).absolute()
-        if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
-            raise ValueError("scan directory must be a real directory inside the checkout")
-        scan = _scan_terraform if args.language == "terraform" else _scan_code
-        print(json.dumps(scan(root, directory, args), indent=2))
+        print(json.dumps(report(Path.cwd(), args), indent=2))
     except (OSError, SyntaxError, ValueError) as error:
-        print(f"fractal-planner: {error}", file=sys.stderr)
+        print(f"fractal: {error}", file=sys.stderr)
         return 2
     return 0

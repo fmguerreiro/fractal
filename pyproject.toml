@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fractal-planner"
+version = "0.1.0"
+description = "Shows where each file should live from its imports, then moves it safely."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+
+[project.urls]
+Repository = "https://github.com/fmguerreiro/fractal"
+
+[project.scripts]
+fractal = "fractal.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fractal"]

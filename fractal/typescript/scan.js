@@ -1,15 +1,16 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
+// TypeScript 7 dropped the compiler API used here, so the project's own copy may not work.
 function compiler() {
-  let entry;
-  try {
-    entry = require.resolve(path.join(__dirname, '../../node_modules/typescript/lib/typescript.js'));
-  } catch (error) {
-    if (error.code !== 'MODULE_NOT_FOUND') throw error;
-    throw new Error('TypeScript compiler missing; run npm ci --ignore-scripts in the Fractal checkout');
+  const homes = [path.join(__dirname, '../..'), path.join(os.homedir(), '.cache/fractal')];
+  const entry = homes.map(home => path.join(home, 'node_modules/typescript/lib/typescript.js')).find(fs.existsSync);
+  if (!entry) {
+    throw new Error('TypeScript compiler missing; run: ' +
+      'npm install --prefix ~/.cache/fractal --ignore-scripts typescript@5.9.3');
   }
   return require(entry);
 }

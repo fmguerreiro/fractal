@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -11,11 +10,11 @@ import tempfile
 from pathlib import Path
 from typing import BinaryIO
 
+from fractal import scan
 from fractal.code_graph import policy_path, within
 from fractal.inventory import SOURCE_SUFFIXES
 from fractal.terraform.scan import CONFIG_SUFFIXES, MOCK_SUFFIXES, TEST_SUFFIXES
 
-_PLANNER = Path(__file__).resolve().parents[1] / "fractal_planner.py"
 _TERRAFORM_TESTS = (*TEST_SUFFIXES, *MOCK_SUFFIXES)
 _SUFFIXES = {**SOURCE_SUFFIXES, "terraform": (*CONFIG_SUFFIXES, *_TERRAFORM_TESTS)}
 _GIT = ("git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false")
@@ -126,7 +125,7 @@ def _snapshot(tree: str, destination: Path, env: dict[str, str]) -> None:
 
 
 def _say(message: str) -> None:
-    print(f"fractal-planner: {message}", file=sys.stderr)
+    print(f"fractal: {message}", file=sys.stderr)
 
 
 def _code_advice(report: dict, changed: set[str]) -> None:
@@ -173,20 +172,18 @@ def _terraform_advice(recommendations: dict, changed: set[str]) -> None:
 
 
 def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: set[str]) -> None:
-    command = [sys.executable, "-B", str(_PLANNER), "scan", args.language, directory]
-    if args.language == "typescript":
-        command.append("--candidate-snapshot")
+    options = [args.language, directory]
     if args.policy is not None:
-        command.extend(("--policy", policy_path(args.policy)))
+        options.extend(("--policy", policy_path(args.policy)))
     elif args.language == "typescript":
-        command.append("--infer-features")
+        options.append("--infer-features")
     elif args.language == "terraform":
-        command.append("--recommend")
+        options.append("--recommend")
     else:
         raise ValueError("Python commit advice requires --policy")
     for root in args.source_root:
-        command.extend(("--source-root", policy_path(root)))
-    report = json.loads(subprocess.run(command, cwd=snapshot, capture_output=True, check=True).stdout)
+        options.extend(("--source-root", policy_path(root)))
+    report = scan.report(snapshot, scan.parse_args(options), snapshot=True)
     if args.language == "terraform":
         _terraform_advice(report["recommendations"], changed)
     else:
@@ -201,7 +198,7 @@ def _nothing_to_check(args: argparse.Namespace, directory: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="fractal_planner.py check-commit",
+    parser = argparse.ArgumentParser(prog="fractal check-commit",
                                      description="Advise on layout in a proposed Git commit without changing its files.")
     parser.add_argument("language", choices=_SUFFIXES)
     parser.add_argument("directory", nargs="?", default=".", help="Checkout-relative source directory")
@@ -234,7 +231,7 @@ def main(argv: list[str]) -> int:
     except subprocess.CalledProcessError as error:
         _say(f"commit layout check did not run: {os.fsdecode(error.stderr).strip()}")
         return 1
-    except (OSError, ValueError) as error:
+    except (OSError, SyntaxError, ValueError) as error:
         _say(f"commit layout check did not run: {error}")
         return 1
     return 0
