@@ -275,6 +275,9 @@ func (doc *document) scanNative(body *hclsyntax.Body) {
 		}
 		return nil
 	})
+	// VisitAll walks each body's attributes in random map order.
+	slices.SortStableFunc(doc.Issues, func(a, b issue) int { return a.Line - b.Line })
+	slices.SortStableFunc(doc.Assets, func(a, b asset) int { return a.Line - b.Line })
 }
 
 func opaqueJSON(value any) bool {

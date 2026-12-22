@@ -60,6 +60,12 @@ output "identity" {{ value = example_identity.ci.id }}
         self.assertTrue(extraction["candidate_outputs"])
         self.assertTrue(extraction["address_patterns"])
 
+    def test_diagnostics_follow_source_order(self):
+        lines = [f'  v{index} = file("{index}.txt")\n' for index in range(40)]
+        self.put("infra/dev/main.tf", "locals {\n" + "".join(lines) + "}\n")
+        reported = [item["line"] for item in self.scan("--recommend")["recommendations"]["diagnostics"]]
+        self.assertEqual(reported, list(range(2, 42)))
+
     def test_policy_drift_and_incomplete_roots_abstain(self):
         self.fixture("staging", "one", 'lifecycle { prevent_destroy = true }')
         self.fixture("prod", "two", 'lifecycle { prevent_destroy = false }')
