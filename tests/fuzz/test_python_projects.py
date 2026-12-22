@@ -6,8 +6,8 @@ from pathlib import Path
 
 from hypothesis import example, given, strategies as st
 
-from fractal_planner import plan
-from python_apply import apply
+from fractal.placement import plan
+from fractal.python.apply import apply
 from support import command, graph, names, preview_moves, snapshot, values, write_project
 
 

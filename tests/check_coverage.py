@@ -10,11 +10,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON_BRANCH_FLOORS = {
-    "fractal_planner.py": 79,
-    "python_apply.py": 73,
-    "typescript_apply.py": 68,
-    "terraform_adapter.py": 72,
+    ("fractal/cli.py", "fractal/graph.py", "fractal/placement.py"): 79,
+    ("fractal/source_moves.py",): 60,
+    ("fractal/python/apply.py",): 77,
+    ("fractal/typescript/apply.py",): 74,
+    ("fractal/terraform/apply.py", "fractal/terraform/placement.py",
+     "fractal/terraform/run.py", "fractal/terraform/scan.py"): 72,
 }
+NODE_APPLY = "fractal/typescript/apply.js"
 NODE_BRANCH_FLOOR = 74
 GO_STATEMENT_FLOOR = 74
 
@@ -44,31 +47,32 @@ def measure(directory):
     run(*coverage, "run", "-m", "unittest", "discover", "-s", "tests", env=env)
     run(*coverage, "combine", "--quiet", env=env)
     report = directory / "python.json"
-    sources = ",".join(str(ROOT / name) for name in PYTHON_BRANCH_FLOORS)
+    sources = ",".join(str(ROOT / name) for name in sorted(set().union(*PYTHON_BRANCH_FLOORS)))
     run(*coverage, "json", "--quiet", "--include", sources, "-o", report, env=env)
     python = json.loads(report.read_text())["files"]
-    for name, floor in PYTHON_BRANCH_FLOORS.items():
-        if name not in python:
-            raise SystemExit(f"Missing Python coverage: {name}")
-        counts = python[name]["summary"]
-        yield name, "branches", percentage(counts["covered_branches"], counts["num_branches"]), floor
+    for names, floor in PYTHON_BRANCH_FLOORS.items():
+        if missing := set(names) - python.keys():
+            raise SystemExit(f"Missing Python coverage: {', '.join(sorted(missing))}")
+        counts = [python[name]["summary"] for name in names]
+        actual = percentage(sum(count["covered_branches"] for count in counts),
+                            sum(count["num_branches"] for count in counts))
+        yield " + ".join(names), "branches", actual, floor
 
     if not any(node_data.glob("coverage-*.json")):
         raise SystemExit("Missing Node subprocess coverage")
     run("node", ROOT / "node_modules/c8/bin/c8.js", "report", "--reporter=json-summary",
-        "--reports-dir", directory, "--temp-directory", node_data, "--all", "--include=typescript_apply.js")
+        "--reports-dir", directory, "--temp-directory", node_data, "--all", f"--include={NODE_APPLY}")
     node = json.loads((directory / "coverage-summary.json").read_text())
-    name = "typescript_apply.js"
-    if str(ROOT / name) not in node:
-        raise SystemExit(f"Missing Node coverage: {name}")
-    counts = node[str(ROOT / name)]["branches"]
-    yield name, "branches", percentage(counts["covered"], counts["total"]), NODE_BRANCH_FLOOR
+    if str(ROOT / NODE_APPLY) not in node:
+        raise SystemExit(f"Missing Node coverage: {NODE_APPLY}")
+    counts = node[str(ROOT / NODE_APPLY)]["branches"]
+    yield NODE_APPLY, "branches", percentage(counts["covered"], counts["total"]), NODE_BRANCH_FLOOR
 
     go = run("go", "tool", "covdata", "percent", f"-i={go_data}", capture_output=True, text=True)
-    match = re.search(r"^\s*fractal/terraform_syntax\s+coverage: ([\d.]+)% of statements$", go.stdout, re.M)
+    match = re.search(r"^\s*fractal/terraform/syntax\s+coverage: ([\d.]+)% of statements$", go.stdout, re.M)
     if not match:
-        raise SystemExit("Missing Go coverage: terraform_syntax")
-    yield "terraform_syntax/main.go", "statements", float(match[1]), GO_STATEMENT_FLOOR
+        raise SystemExit("Missing Go coverage: fractal/terraform/syntax")
+    yield "fractal/terraform/syntax/main.go", "statements", float(match[1]), GO_STATEMENT_FLOOR
 
 
 def main():

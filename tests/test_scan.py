@@ -303,8 +303,8 @@ class ScanTests(unittest.TestCase):
         dependency.symlink_to(CLI.parent / "node_modules/typescript", target_is_directory=True)
         with tempfile.TemporaryDirectory() as directory:
             scanner = Path(directory)
-            for name in (CLI.name, "dependency_scan.py", "typescript_scan.js"):
-                shutil.copyfile(CLI.with_name(name), scanner / name)
+            shutil.copyfile(CLI, scanner / CLI.name)
+            shutil.copytree(CLI.with_name("fractal"), scanner / "fractal")
             error = self.cli("scan", "typescript", success=False, script=scanner / CLI.name)
         self.assertIn("run npm ci --ignore-scripts in the Fractal checkout", error)
 

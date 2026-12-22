@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from typescript_apply import apply
+from fractal.typescript.apply import apply
 
 
 def compiler_directory():

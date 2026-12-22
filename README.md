@@ -31,7 +31,7 @@ To inspect the exact plan as JSON without moving anything:
 python3 fractal_planner.py tests/fixtures/login-before.json
 ```
 
-The resulting layout and graph are also in [`src/`](src/) and [`examples/login.json`](examples/login.json).
+The resulting layout and graph are also in [`examples/login/`](examples/login/).
 
 ## Plan your own project
 

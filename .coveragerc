@@ -3,7 +3,13 @@ branch = True
 parallel = True
 patch = subprocess
 include =
-    */fractal_planner.py
-    */python_apply.py
-    */typescript_apply.py
-    */terraform_adapter.py
+    */fractal/cli.py
+    */fractal/graph.py
+    */fractal/placement.py
+    */fractal/source_moves.py
+    */fractal/python/apply.py
+    */fractal/typescript/apply.py
+    */fractal/terraform/apply.py
+    */fractal/terraform/placement.py
+    */fractal/terraform/run.py
+    */fractal/terraform/scan.py

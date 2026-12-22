@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
-from feature_inference import _ROUTE_EXTENSIONS
+from fractal.typescript.feature_inference import ROUTE_EXTENSIONS
 
 _FRAMEWORK_REEXPORTS = {"metadata", "generateMetadata", "viewport", "generateViewport", "generateStaticParams"}
 
@@ -52,7 +52,7 @@ def _page_entries(root: Path, files: set[str], routes: set[str]) -> dict[str, li
     layouts = defaultdict(list)
     for file in files:
         path = PurePosixPath(file)
-        if (path.stem not in {"page", "layout"} or path.suffix not in _ROUTE_EXTENSIONS
+        if (path.stem not in {"page", "layout"} or path.suffix not in ROUTE_EXTENSIONS
                 or not path.is_relative_to(router)):
             continue
         folders = path.relative_to(router).parts[:-1]

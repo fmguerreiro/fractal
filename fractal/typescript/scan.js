@@ -6,7 +6,7 @@ const path = require('node:path');
 function compiler() {
   let entry;
   try {
-    entry = require.resolve(path.join(__dirname, 'node_modules/typescript/lib/typescript.js'));
+    entry = require.resolve(path.join(__dirname, '../../node_modules/typescript/lib/typescript.js'));
   } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
     throw new Error('TypeScript compiler missing; run npm ci --ignore-scripts in the Fractal checkout');

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from python_apply import apply
+from fractal.python.apply import apply
 
 
 class PythonApplyTests(unittest.TestCase):

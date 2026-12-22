@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path, PurePosixPath
+
+from fractal import commit_advice, scan
+from fractal.placement import plan
+from fractal.python.apply import apply as apply_python
+from fractal.terraform.run import run as run_terraform
+from fractal.typescript.apply import apply as apply_typescript
+
+
+def main() -> int:
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["scan"]:
+        return scan.main(arguments[1:])
+    if arguments[:1] == ["check-commit"]:
+        return commit_advice.main(arguments[1:])
+    parser = argparse.ArgumentParser(
+        description="Plan file or Terraform module placement, or apply checked moves."
+    )
+    parser.add_argument("graph", help="Graph JSON path, -, or Terraform directory. See 'scan --help'.")
+    parser.add_argument("--apply", action="store_true", help="Write checked moves and reference updates")
+    parser.add_argument("--terraform", action="store_true", help="Scan Terraform modules instead of loading a graph")
+    parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
+                        help="Mark a checkout-relative Terraform module private; repeat for more modules")
+    args = parser.parse_args(arguments)
+    try:
+        print(json.dumps(_place(args), indent=2))
+    except (ValueError, OSError, SyntaxError) as error:
+        print(f"fractal-planner: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _place(args: argparse.Namespace) -> dict:
+    if args.terraform:
+        return run_terraform(Path.cwd(), Path(args.graph), args.allow_move, args.apply)
+    if args.allow_move:
+        raise ValueError("--allow-move requires --terraform")
+    if args.graph == "-":
+        if args.apply:
+            raise ValueError("--apply requires a graph file, not standard input")
+        data = json.load(sys.stdin)
+    else:
+        with open(args.graph, encoding="utf-8") as source:
+            data = json.load(source)
+    if not args.apply:
+        return plan(data)
+    if isinstance(data, dict) and data.get("previewOnly"):
+        raise ValueError("scanned graphs are preview only; supply a checked graph to apply moves")
+    extensions = {PurePosixPath(entry["path"]).suffix for entry in data["files"]}
+    if extensions == {".py"}:
+        apply = apply_python
+    elif extensions <= {".ts", ".tsx"} and extensions:
+        apply = apply_typescript
+    else:
+        raise ValueError("--apply requires exclusively Python or TypeScript files")
+    return apply(data, Path.cwd(), Path(args.graph))

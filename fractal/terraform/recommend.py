@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from fractal.terraform.scan import MOCK_SUFFIXES, TEST_SUFFIXES
 
 _ENVIRONMENTS = {"dev", "development", "stage", "staging", "stg", "prod", "production"}
 _POLICY = ("@block.", "lifecycle", "provider", "count", "for_each", "depends_on", "dynamic.",
@@ -72,7 +73,7 @@ def _root_evidence(root, docs, links, unindexed):
             blocks.append({**block, "file": str(path), "address": _address(block)})
     for path in sorted(set(links) | set(unindexed)):
         test_file = (path.parent == root / "tests" and
-                     path.name.endswith((".tftest.hcl", ".tftest.json", ".tfmock.hcl", ".tfmock.json")))
+                     path.name.endswith((*TEST_SUFFIXES, *MOCK_SUFFIXES)))
         if path.parent == root or root.is_relative_to(path) or test_file:
             problems.append({"file": str(path), "line": 1, "reason": "symbolic link or unsupported file is not indexed"})
     resources = {b["address"]: b for b in blocks if b["type"] == "resource"}

@@ -4,7 +4,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import PurePosixPath
 
-from fractal_planner import _private_directory
+from fractal.placement import private_directory
 
 _INFERENCE_ROUTE_NAMES = {"page", "layout", "not-found"}
 _ROUTING_FILE_NAMES = _INFERENCE_ROUTE_NAMES | {
@@ -12,7 +12,7 @@ _ROUTING_FILE_NAMES = _INFERENCE_ROUTE_NAMES | {
     "loading", "route", "template", "unauthorized",
 }
 _ROOT_ROUTING_FILE_NAMES = {"global-error", "global-not-found"}
-_ROUTE_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
+ROUTE_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 _SCREEN_EXTENSIONS = {".tsx", ".jsx"}
 
 
@@ -38,7 +38,7 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
         return any(file.is_relative_to(router) for router in routers)
 
     def is_routing_file(file: PurePosixPath) -> bool:
-        if file.suffix not in _ROUTE_EXTENSIONS:
+        if file.suffix not in ROUTE_EXTENSIONS:
             return False
         if file.stem in _ROOT_ROUTING_FILE_NAMES:
             return file.parent in routers
@@ -75,7 +75,7 @@ def infer(root: str, edges: list[dict]) -> tuple[dict, dict]:
     def local_score(screen: PurePosixPath) -> int:
         if screen not in locality:
             local = _local_dependencies(screen, imports)
-            private = _private_directory(screen)
+            private = private_directory(screen)
             locality[screen] = len(local) if any(
                 file.parent in (screen.parent, private) for file in local
             ) else 0

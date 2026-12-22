@@ -3,7 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
-from fractal_planner import plan
+from fractal.placement import plan
 
 
 EXAMPLE = Path(__file__).resolve().parent / "fixtures/login-before.json"

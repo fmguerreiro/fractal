@@ -6,7 +6,7 @@ from pathlib import Path
 from hypothesis import example, given, strategies as st
 
 from support import ROOT, command, names, preview_moves, snapshot, values, write_project
-from typescript_apply import apply
+from fractal.typescript.apply import apply
 
 
 class TypeScriptProperties(unittest.TestCase):

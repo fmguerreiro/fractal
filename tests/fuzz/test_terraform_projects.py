@@ -7,7 +7,7 @@ from pathlib import Path
 from hypothesis import example, given, strategies as st
 
 from support import command, names, snapshot, values
-from terraform_adapter import run
+from fractal.terraform.run import run
 
 
 def terraform_plan(root, work, label):

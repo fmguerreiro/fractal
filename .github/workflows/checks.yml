@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.x'
-          cache-dependency-path: terraform_syntax/go.sum
+          cache-dependency-path: fractal/terraform/syntax/go.sum
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.12.1'

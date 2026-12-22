@@ -10,8 +10,8 @@ from pathlib import Path
 PLANNER = Path(__file__).resolve().parents[1] / "fractal_planner.py"
 
 
-@unittest.skipUnless(shutil.which("go"), "Terraform adapter requires Go")
-class TerraformAdapterTests(unittest.TestCase):
+@unittest.skipUnless(shutil.which("go"), "Terraform mode requires Go")
+class TerraformApplyTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)

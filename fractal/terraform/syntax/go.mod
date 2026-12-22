@@ -1,4 +1,4 @@
-module fractal/terraform_syntax
+module fractal/terraform/syntax
 
 go 1.23.0
 

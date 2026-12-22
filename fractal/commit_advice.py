@@ -11,14 +11,13 @@ import tempfile
 from pathlib import Path
 from typing import BinaryIO
 
-from dependency_scan import _policy_path, _within
+from fractal.code_graph import policy_path, within
+from fractal.inventory import SOURCE_SUFFIXES
+from fractal.terraform.scan import CONFIG_SUFFIXES, MOCK_SUFFIXES, TEST_SUFFIXES
 
-_TERRAFORM_TESTS = (".tftest.hcl", ".tftest.json", ".tfmock.hcl", ".tfmock.json")
-_SUFFIXES = {
-    "typescript": (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"),
-    "python": (".py", ".pyi"),
-    "terraform": (".tf", ".tf.json", *_TERRAFORM_TESTS),
-}
+_PLANNER = Path(__file__).resolve().parents[1] / "fractal_planner.py"
+_TERRAFORM_TESTS = (*TEST_SUFFIXES, *MOCK_SUFFIXES)
+_SUFFIXES = {**SOURCE_SUFFIXES, "terraform": (*CONFIG_SUFFIXES, *_TERRAFORM_TESTS)}
 _GIT = ("git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false")
 _USE_BASE = "use --base HEAD to check every uncommitted change, untracked files included"
 _LISTED_PROBLEMS = 5
@@ -174,12 +173,11 @@ def _terraform_advice(recommendations: dict, changed: set[str]) -> None:
 
 
 def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: set[str]) -> None:
-    planner = Path(__file__).resolve().with_name("fractal_planner.py")
-    command = [sys.executable, "-B", str(planner), "scan", args.language, directory]
+    command = [sys.executable, "-B", str(_PLANNER), "scan", args.language, directory]
     if args.language == "typescript":
         command.append("--candidate-snapshot")
     if args.policy is not None:
-        command.extend(("--policy", _policy_path(args.policy)))
+        command.extend(("--policy", policy_path(args.policy)))
     elif args.language == "typescript":
         command.append("--infer-features")
     elif args.language == "terraform":
@@ -187,7 +185,7 @@ def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: s
     else:
         raise ValueError("Python commit advice requires --policy")
     for root in args.source_root:
-        command.extend(("--source-root", _policy_path(root)))
+        command.extend(("--source-root", policy_path(root)))
     report = json.loads(subprocess.run(command, cwd=snapshot, capture_output=True, check=True).stdout)
     if args.language == "terraform":
         _terraform_advice(report["recommendations"], changed)
@@ -215,7 +213,7 @@ def main(argv: list[str]) -> int:
     candidate.add_argument("--patch", action="store_true", help="Read a Git patch from stdin and check it against HEAD")
     args = parser.parse_args(argv)
     try:
-        directory = _policy_path(args.directory)
+        directory = policy_path(args.directory)
         if Path.cwd() != Path(os.fsdecode(_git("rev-parse", "--show-toplevel").stdout.rstrip(b"\n"))).resolve():
             raise ValueError("run check-commit from the worktree root")
         head = _head()
@@ -225,7 +223,7 @@ def main(argv: list[str]) -> int:
             env = _candidate_env(scratch)
             tree = _candidate_tree(head, args, env)
             changed = {path for path in _changed_paths(base, tree, env)
-                       if path.endswith(_SUFFIXES[args.language]) and _within(path, directory)}
+                       if path.endswith(_SUFFIXES[args.language]) and within(path, directory)}
             if not changed:
                 _say(_nothing_to_check(args, directory))
                 return 0
