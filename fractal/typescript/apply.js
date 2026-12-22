@@ -6,7 +6,7 @@ const path = require('path');
 try {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
   const root = input.root;
-  const ts = require(path.join(root, 'node_modules', 'typescript'));
+  const ts = require('./compiler');
   const configPath = ts.findConfigFile(root, ts.sys.fileExists, 'tsconfig.json');
   if (!configPath) throw new Error('tsconfig.json not found');
   const config = ts.readConfigFile(configPath, ts.sys.readFile);

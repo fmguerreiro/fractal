@@ -30,8 +30,6 @@ class TypeScriptProperties(unittest.TestCase):
                 "compilerOptions": {"module": "commonjs", "target": "ES2020", "rootDir": "src"},
                 "include": ["src"],
             }))
-            (root / "node_modules").mkdir()
-            (root / "node_modules/typescript").symlink_to(compiler, target_is_directory=True)
 
             before = snapshot(root)
             preview = preview_moves(root, graph_path)

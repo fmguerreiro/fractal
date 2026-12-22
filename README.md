@@ -17,7 +17,7 @@ With Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) (or use `pipx ins
 uv tool install git+https://github.com/fmguerreiro/fractal
 ```
 
-- **TypeScript and JavaScript scans** need Node.js and Fractal's own copy of the compiler: `npm install --prefix ~/.cache/fractal --ignore-scripts typescript@5.9.3`
+- **TypeScript and JavaScript scans** need Node.js and Fractal's own copy of the compiler: `npm install --prefix ~/.cache/fractal --ignore-scripts typescript@6.0.3`
 - **Terraform scans** need Go 1.23 or newer, but not Terraform or cloud credentials.
 
 ## Example

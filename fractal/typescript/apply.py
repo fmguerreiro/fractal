@@ -1,4 +1,4 @@
-"""Preflight and apply TypeScript file moves using the project's compiler."""
+"""Preflight and apply TypeScript file moves with Fractal's own TypeScript compiler."""
 
 from __future__ import annotations
 
