@@ -125,6 +125,8 @@ python3 /path/to/fractal/fractal_planner.py path/to/graph.json --apply
 
 Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`, Node.js, and a local `node_modules/typescript`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
 
+New Python folders have no `__init__.py`. If you build with setuptools' `find_packages`, switch to `find_namespace_packages` or add the file yourself; otherwise the built package leaves out the moved files.
+
 ## Terraform
 
 Run from the Terraform project's checkout root. This mode requires Go 1.23 or newer to run the HashiCorp Configuration Language parser; it does not need Terraform or cloud credentials to scan or edit source.

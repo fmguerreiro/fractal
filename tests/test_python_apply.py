@@ -132,27 +132,32 @@ class PythonApplyTests(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(after, "helper")
 
-    def test_python_module_cannot_be_shadowed_by_new_package(self):
+    def test_moving_a_helper_keeps_its_lowercase_owner_importable(self):
         (self.root / "src/Entry.py").unlink()
         (self.root / "src/Helper.py").unlink()
         (self.root / "src/Leaf.py").unlink()
-        (self.root / "src/komb").mkdir()
-        (self.root / "src/komb/__init__.py").write_text("")
-        (self.root / "src/komb/edits.py").write_text("from komb._text_anchor import value\n")
-        (self.root / "src/komb/_text_anchor.py").write_text("value = 1\n")
+        (self.root / "src/shop").mkdir()
+        (self.root / "src/shop/__init__.py").write_text("")
+        (self.root / "src/shop/login.py").write_text("from shop.form import value\n")
+        (self.root / "src/shop/form.py").write_text("value = 1\n")
         self.data["files"] = [
-            {"id": "pkg", "path": "src/komb/__init__.py", "root": "app", "placement": "fixed"},
-            {"id": "edits", "path": "src/komb/edits.py", "root": "app", "placement": "fixed"},
-            {"id": "anchor", "path": "src/komb/_text_anchor.py", "root": "app", "placement": "private"},
+            {"id": "pkg", "path": "src/shop/__init__.py", "root": "app", "placement": "fixed"},
+            {"id": "login", "path": "src/shop/login.py", "root": "app", "placement": "fixed"},
+            {"id": "form", "path": "src/shop/form.py", "root": "app", "placement": "private"},
         ]
         self.data["edges"] = [
-            {"from": "edits", "to": "anchor", "kind": "import", "resolved": True, "rewriteable": True}
+            {"from": "login", "to": "form", "kind": "import", "resolved": True, "rewriteable": True}
         ]
         self.save_graph()
-        result = apply(self.data, self.root, self.graph_path)
-        self.assertIn({"id": "anchor", "reason": "destination collision"}, result["pinned"])
-        self.assertTrue((self.root / "src/komb/_text_anchor.py").exists())
-        self.assertFalse((self.root / "src/komb/edits").exists())
+        apply(self.data, self.root, self.graph_path)
+        self.assertFalse((self.root / "src/shop/form.py").exists())
+        self.assertTrue((self.root / "src/shop/_login/form.py").exists())
+        output = subprocess.run(
+            [sys.executable, "-B", "-c", "from shop.login import value; print(value)"],
+            cwd=self.root, env={**os.environ, "PYTHONPATH": str(self.root / "src")},
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(output, "1")
 
     def test_from_package_importing_moved_submodule_fails_before_writes(self):
         (self.root / "src/Helper.py").unlink()

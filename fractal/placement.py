@@ -27,7 +27,13 @@ def _common_parent(paths: list[PurePosixPath], case_sensitive: bool) -> PurePosi
 
 def private_directory(consumer: PurePosixPath) -> PurePosixPath:
     stem = consumer.name.rsplit(".", 1)[0]
-    return consumer.parent if stem == "__init__" else consumer.parent / (stem[:1].lower() + stem[1:])
+    if stem in ("__init__", "__main__"):
+        return consumer.parent
+    name = stem[:1].lower() + stem[1:]
+    if consumer.suffix == ".py" and name == stem and stem.isidentifier():
+        # login.py and login/ would share an import name.
+        name = f"_{name}"
+    return consumer.parent / name
 
 
 def _feature_placement(

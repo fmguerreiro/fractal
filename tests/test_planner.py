@@ -153,19 +153,47 @@ class PlacementTests(unittest.TestCase):
         sample["edges"][1]["rewriteable"] = False
         self.assertEqual(pinned(plan(sample))["helper"], "reference cannot be rewritten")
 
-    def test_python_module_owner_cannot_become_its_helper_package(self):
+    def test_lowercase_python_module_nests_helpers_in_underscored_folder(self):
         sample = graph(
             [
-                ("edits", "src/komb/edits.py", "app", "fixed"),
-                ("anchor", "src/komb/_text_anchor.py", "app", "private"),
-                ("test", "tests/test_edits.py", "tests", "fixed"),
+                ("login", "src/shop/login.py", "app", "fixed"),
+                ("form", "src/shop/form.py", "app", "private"),
+                ("modal", "src/shop/modal.py", "app", "private"),
+                ("test", "tests/test_login.py", "tests", "fixed"),
             ],
-            [("edits", "anchor", True, True), ("test", "anchor", True, True)],
+            [("login", "form", True, True), ("test", "form", True, True), ("form", "modal", True, True)],
             roots=[{"id": "app", "path": "src"}, {"id": "tests", "path": "tests"}],
         )
         sample["edges"][1]["ownership"] = False
-        self.assertEqual(moves(plan(sample)), {})
-        self.assertEqual(pinned(plan(sample))["anchor"], "destination collision")
+        self.assertEqual(moves(plan(sample)), {
+            "form": "src/shop/_login/form.py",
+            "modal": "src/shop/_login/_form/modal.py",
+        })
+
+    def test_python_helper_stays_put_without_an_importable_folder(self):
+        for owner, occupied in [("my-script", "other"), ("login", "_login")]:
+            with self.subTest(owner=owner):
+                sample = graph(
+                    [
+                        ("owner", f"src/{owner}.py", "app", "fixed"),
+                        ("occupied", f"src/{occupied}.py", "app", "fixed"),
+                        ("helper", "src/helper.py", "app", "private"),
+                    ],
+                    [("owner", "helper", True, True)],
+                )
+                self.assertEqual(moves(plan(sample)), {})
+                self.assertEqual(pinned(plan(sample))["helper"], "destination collision")
+
+    def test_main_module_helper_goes_beside_it(self):
+        sample = graph(
+            [
+                ("main", "src/tool/__main__.py", "app", "fixed"),
+                ("beside", "src/tool/cli.py", "app", "private"),
+                ("elsewhere", "src/options.py", "app", "private"),
+            ],
+            [("main", "beside", True, True), ("main", "elsewhere", True, True)],
+        )
+        self.assertEqual(moves(plan(sample)), {"elsewhere": "src/tool/options.py"})
 
     def test_shared_parent_uses_consumer_destinations_not_original_paths(self):
         sample = graph(

@@ -12,19 +12,17 @@ It scans TypeScript, JavaScript, Python and Terraform.
 ## Example
 
 ```text
-Before              After
-src/                src/
-  Button.py           Home.py
-  Form.py             Login.py
-  Home.py             login/
-  Login.py              Form.py
-  Modal.py              form/
-                          Modal.py
-                      shared/
-                        Button.py
+Before            After
+src/              src/
+├── Button.py     ├── Home.py
+├── Form.py       ├── Login.py
+├── Home.py       ├── login/
+├── Login.py      │   ├── Form.py           used only by Login.py
+└── Modal.py      │   └── form/
+                  │       └── Modal.py      used only by Form.py
+                  └── shared/
+                      └── Button.py         used by Form.py and Home.py
 ```
-
-Only `Login.py` uses `Form.py`, and only `Form.py` uses `Modal.py`, so they nest. `Form.py` and `Home.py` both use `Button.py`, so it goes in `shared/`.
 
 With Python 3.10 or newer, clone this repository and try it. The demo works in a temporary directory, and `Login.py` prints `modal-button` both times:
 
@@ -53,7 +51,7 @@ python3 /path/to/fractal/fractal_planner.py check-commit typescript web
 
 An import doesn't prove who owns a file, so you decide what can move. Without `--infer-features`, `--policy` or `--allow-move`, a scan proposes no moves. A [policy](docs/reference.md#preview-moves-with-a-policy) is a short JSON file.
 
-In Python, `login.py` and a `login/` folder would share an import name, so Fractal won't nest files under a lowercase module. The example nests because `Login.py` is capitalized. Shared Python files can still move.
+In Python, files used only by `login.py` go in `_login/`, because a `login/` folder would share its import name.
 
 TypeScript and JavaScript scans need Node.js and `npm ci --ignore-scripts` run in the Fractal checkout. Terraform scans need Go 1.23 or newer, but not Terraform or cloud credentials.
 
