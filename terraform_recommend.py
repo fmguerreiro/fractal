@@ -31,6 +31,28 @@ def _reference_kind(block_type, name):
     return "value"
 
 
+def _edges_through_locals(resources, refs):
+    local_targets = defaultdict(list)
+    for ref in refs:
+        if ref["from"].startswith("local."):
+            local_targets[ref["from"]].append(ref["to"])
+    edges = []
+    for ref in refs:
+        if (ref["from"].startswith("local.") or not ref["to"].startswith("local.")
+                or ref["kind"] == "provider binding"):
+            continue
+        pending, seen = [ref["to"]], set()
+        while pending:
+            target = pending.pop()
+            if target in seen:
+                continue
+            seen.add(target)
+            if target in resources:
+                edges.append({**ref, "to": target, "via": ref["to"]})
+            pending.extend(local_targets.get(target, ()))
+    return edges
+
+
 def _root_evidence(root, docs, links, unindexed):
     blocks, problems = [], []
     for doc in docs:
@@ -46,7 +68,6 @@ def _root_evidence(root, docs, links, unindexed):
             problems.append({"file": str(path), "line": 1, "reason": "Terraform JSON resource evidence is unsupported"})
         if name == "override.tf" or name.endswith("_override.tf"):
             problems.append({"file": str(path), "line": 1, "reason": "Terraform override files are unsupported"})
-        problems.extend({"file": str(path), **issue} for issue in doc.get("issues", []))
         for block in doc.get("blocks", []):
             blocks.append({**block, "file": str(path), "address": _address(block)})
     for path in sorted(set(links) | set(unindexed)):
@@ -103,11 +124,9 @@ def _root_evidence(root, docs, links, unindexed):
                     problems.append({"file": block["file"], "line": ref["line"],
                                      "reason": "unresolved or unsupported reference", "address": target})
                 source = "local." + attr["name"].split(".")[0] if block["type"] == "locals" else block["address"]
-                if block["type"] == "locals" and target in resources:
-                    problems.append({"file": block["file"], "line": ref["line"],
-                                     "reason": "resource reference through a local is not indexed", "address": target})
                 refs.append({"from": source, "to": target.rstrip("."), "attribute": attr["name"],
                              "kind": kind, "file": block["file"], "line": ref["line"]})
+    refs.extend(_edges_through_locals(resources, refs))
     return blocks, resources, refs, problems
 
 
@@ -146,7 +165,7 @@ def _component(root, group, resources, refs, hubs):
     ranked = files.most_common()
     if len(files) == 1:
         kind, destination = "already_grouped", ranked[0][0]
-    elif ranked[0][1] >= 2 and ranked[0][1] > ranked[1][1]:
+    elif ranked[0][1] * 2 > len(blocks):
         kind, destination = "group", ranked[0][0]
     else:
         kind, destination = "abstain", None
@@ -199,10 +218,11 @@ def _compare(left, right):
     if differences:
         result.update(kind="abstain", reason="resource, reference, or policy structure differs; review separately")
         return result
+    # Locals stay in the root, so the module boundary crosses at the local itself.
     incoming = [r for refs, group in ((lrefs, lgroup), (rrefs, rgroup)) for r in refs
-                if r["from"] not in group and r["to"] in group]
+                if r["from"] not in group and r["to"] in group and "via" not in r]
     external = [r for refs, group in ((lrefs, lgroup), (rrefs, rgroup)) for r in refs
-                if r["from"] in group and r["to"] not in group]
+                if r["from"] in group and r["to"] not in group and "via" not in r]
     triggers = [r for r in incoming + external if r["attribute"] == "lifecycle.replace_triggered_by"]
     if triggers:
         result.update(kind="abstain", reason="replacement trigger crosses the module boundary",

@@ -85,6 +85,17 @@ output "identity" {{ value = example_identity.ci.id }}
         self.assertEqual(advice["groups"], [])
         self.assertTrue(any("JSON" in item["reason"] for item in advice["diagnostics"]))
 
+    def test_group_without_a_majority_file_has_no_destination(self):
+        self.put("infra/dev/network.tf", '''resource "example_network" "main" {}
+resource "example_subnet" "main" { network = example_network.main.id }
+''')
+        self.put("infra/dev/service.tf", 'resource "example_service" "web" { subnet = example_subnet.main.id }\n')
+        self.put("infra/dev/schedule.tf", 'resource "example_schedule" "web" { service = example_service.web.id }\n')
+        [group] = self.scan("--recommend")["recommendations"]["groups"]
+        self.assertEqual(len(group["blocks"]), 4)
+        self.assertEqual(group["kind"], "abstain")
+        self.assertIsNone(group["destination"])
+
     def test_prefixed_siblings_and_shared_registration(self):
         self.fixture("api-dev", "dev")
         self.fixture("api-stg", "stage")
@@ -101,14 +112,22 @@ resource "example_other" "unrelated" {
         self.assertTrue(all("example_provider_registration.shared" in group["stays_out"] for group in advice["groups"]))
         self.assertEqual(advice["extractions"][0]["kind"], "review_extraction")
 
-    def test_resource_reference_through_local_is_not_claimed_complete(self):
-        self.fixture("dev", "hidden")
-        self.put("infra/dev/indirect.tf", '''locals { identity = example_identity.ci.id }
-resource "example_consumer" "indirect" { identity = local.identity }
+    def test_resource_reference_through_locals_joins_the_group(self):
+        for env in ("dev", "prod"):
+            self.fixture(env, "hidden")
+            self.put(f"infra/{env}/indirect.tf", '''locals {
+  identity = example_identity.ci.id
+  alias    = local.identity
+}
+resource "example_consumer" "indirect" { identity = local.alias }
 ''')
         advice = self.scan("--recommend")["recommendations"]
-        self.assertFalse(advice["groups"])
-        self.assertTrue(any("through a local" in item["reason"] for item in advice["diagnostics"]))
+        self.assertEqual(advice["diagnostics"], [])
+        self.assertIn("example_consumer.indirect", {block["address"] for block in advice["groups"][0]["blocks"]})
+        [extraction] = advice["extractions"]
+        self.assertEqual(extraction["kind"], "review_extraction")
+        self.assertEqual({ref["to"] for ref in extraction["external_inputs"]}, {"local.alias"})
+        self.assertIn("local.identity", {ref["from"] for ref in extraction["candidate_outputs"]})
 
     def test_nested_policy_pairing_and_order_are_not_lost(self):
         for env, first, second in (("dev", "one", "two"), ("prod", "two", "one")):
@@ -250,8 +269,35 @@ resource "example_container" "web" {
 }
 ''')
         advice = self.scan("--recommend")["recommendations"]
-        self.assertFalse(advice["groups"])
-        self.assertTrue(any("dynamic block" in item["reason"] for item in advice["diagnostics"]))
+        self.assertEqual(advice["diagnostics"], [])
+        [group] = advice["groups"]
+        self.assertIn("example_container.web", group["stays_out"])
+
+    def test_dynamic_block_references_outside_the_iterator_are_dependencies(self):
+        self.fixture("dev", "same")
+        self.put("infra/dev/iterator.tf", '''resource "example_container" "web" {
+  dynamic "example_identity" {
+    for_each = example_identity.ci.names
+    content {
+      dynamic "port" {
+        for_each = example_identity.value.ports
+        content {
+          name = "${example_identity.key}-${port.value}"
+          role = example_role.ci.id
+        }
+      }
+    }
+  }
+}
+''')
+        advice = self.scan("--recommend")["recommendations"]
+        self.assertEqual(advice["diagnostics"], [])
+        [group] = advice["groups"]
+        self.assertEqual({(ref["to"], ref["attribute"]) for ref in group["references"]
+                          if ref["from"] == "example_container.web"},
+                         {("example_identity.ci", "dynamic.example_identity.for_each"),
+                          ("example_role.ci",
+                           "dynamic.example_identity.content.dynamic.port.content.role")})
 
     def test_replacement_trigger_crossing_module_boundary_blocks_extraction(self):
         for env in ("dev", "prod"):

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -54,71 +55,103 @@ type evidenceBlock struct {
 	Attrs  []evidenceAttr `json:"attrs,omitempty"`
 }
 
-func (doc *document) evidenceBody(body *hclsyntax.Body, prefix string, data []byte, attrs *[]evidenceAttr) {
+func attributeEvidence(attr *hclsyntax.Attribute, prefix string, data []byte, iterators []string) evidenceAttr {
+	path := prefix + attr.Name
+	span := attr.Expr.Range()
+	hash := fmt.Sprintf("%x", sha256.Sum256(data[span.Start.Byte:span.End.Byte]))
+	item := evidenceAttr{Name: path, Hash: hash}
+	if path == "lifecycle.ignore_changes" {
+		// These traversals name fields on the current resource.
+		return item
+	}
+	if path == "alias" {
+		if template, ok := attr.Expr.(*hclsyntax.TemplateExpr); ok && len(template.Parts) == 1 {
+			if literal, ok := template.Parts[0].(*hclsyntax.LiteralValueExpr); ok && literal.Val.Type() == cty.String && literal.Val.IsKnown() && !literal.Val.IsNull() {
+				value := literal.Val.AsString()
+				item.Static = &value
+			}
+		}
+	}
+	if path == "provider" {
+		traversal, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr)
+		item.Unsupported = !ok || len(traversal.Traversal) < 1 || len(traversal.Traversal) > 2
+		if ok && len(traversal.Traversal) == 2 {
+			_, attribute := traversal.Traversal[1].(hcl.TraverseAttr)
+			item.Unsupported = item.Unsupported || !attribute
+		}
+	}
+	for _, traversal := range attr.Expr.Variables() {
+		if slices.Contains(iterators, traversal.RootName()) {
+			continue
+		}
+		ref := evidenceRef{Line: traversal.SourceRange().Start.Line}
+		for _, part := range traversal {
+			switch step := part.(type) {
+			case hcl.TraverseRoot:
+				ref.Parts = append(ref.Parts, step.Name)
+			case hcl.TraverseAttr:
+				ref.Parts = append(ref.Parts, step.Name)
+			case hcl.TraverseIndex:
+				ref.Parts = append(ref.Parts, "[]")
+			}
+		}
+		item.Refs = append(item.Refs, ref)
+	}
+	return item
+}
+
+func (doc *document) evidenceBody(body *hclsyntax.Body, prefix string, data []byte, iterators []string, attrs *[]evidenceAttr) {
 	names := make([]string, 0, len(body.Attributes))
 	for name := range body.Attributes {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		attr := body.Attributes[name]
-		path := prefix + name
-		span := attr.Expr.Range()
-		hash := fmt.Sprintf("%x", sha256.Sum256(data[span.Start.Byte:span.End.Byte]))
-		item := evidenceAttr{Name: path, Hash: hash}
-		if path == "lifecycle.ignore_changes" {
-			// These traversals name fields on the current resource.
-			*attrs = append(*attrs, item)
-			continue
-		}
-		if prefix == "" && name == "alias" {
-			if template, ok := attr.Expr.(*hclsyntax.TemplateExpr); ok && len(template.Parts) == 1 {
-				if literal, ok := template.Parts[0].(*hclsyntax.LiteralValueExpr); ok && literal.Val.Type() == cty.String && literal.Val.IsKnown() && !literal.Val.IsNull() {
-					value := literal.Val.AsString()
-					item.Static = &value
-				}
-			}
-		}
-		if prefix == "" && name == "provider" {
-			traversal, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr)
-			item.Unsupported = !ok || len(traversal.Traversal) < 1 || len(traversal.Traversal) > 2
-			if ok && len(traversal.Traversal) == 2 {
-				_, attribute := traversal.Traversal[1].(hcl.TraverseAttr)
-				item.Unsupported = item.Unsupported || !attribute
-			}
-		}
-		for _, traversal := range attr.Expr.Variables() {
-			ref := evidenceRef{Line: traversal.SourceRange().Start.Line}
-			for _, part := range traversal {
-				switch step := part.(type) {
-				case hcl.TraverseRoot:
-					ref.Parts = append(ref.Parts, step.Name)
-				case hcl.TraverseAttr:
-					ref.Parts = append(ref.Parts, step.Name)
-				case hcl.TraverseIndex:
-					ref.Parts = append(ref.Parts, "[]")
-				}
-			}
-			item.Refs = append(item.Refs, ref)
-		}
-		*attrs = append(*attrs, item)
+		*attrs = append(*attrs, attributeEvidence(body.Attributes[name], prefix, data, iterators))
 	}
 	for _, block := range body.Blocks {
-		if block.Type == "dynamic" {
-			doc.Issues = append(doc.Issues, issue{block.DefRange().Start.Line, "dynamic block iterator scope is not indexed"})
-			continue
-		}
 		span := block.Range()
 		hash := fmt.Sprintf("%x", sha256.Sum256(data[span.Start.Byte:span.End.Byte]))
 		*attrs = append(*attrs, evidenceAttr{Name: "@block." + prefix + block.Type, Hash: hash})
-		doc.evidenceBody(block.Body, prefix+block.Type+".", data, attrs)
+		if block.Type == "dynamic" {
+			doc.dynamicEvidence(block, prefix, data, iterators, attrs)
+			continue
+		}
+		doc.evidenceBody(block.Body, prefix+block.Type+".", data, iterators, attrs)
+	}
+}
+
+func (doc *document) dynamicEvidence(block *hclsyntax.Block, prefix string, data []byte, iterators []string, attrs *[]evidenceAttr) {
+	if len(block.Labels) != 1 {
+		doc.Issues = append(doc.Issues, issue{block.DefRange().Start.Line, "dynamic block needs exactly one label"})
+		return
+	}
+	iterator := block.Labels[0]
+	if attr := block.Body.Attributes["iterator"]; attr != nil {
+		iterator = hcl.ExprAsKeyword(attr.Expr)
+		if iterator == "" {
+			doc.Issues = append(doc.Issues, issue{attr.SrcRange.Start.Line, "dynamic block iterator is not a plain name"})
+			return
+		}
+	}
+	prefix += "dynamic." + block.Labels[0] + "."
+	// for_each is evaluated outside the scope of the iterator it feeds.
+	if attr := block.Body.Attributes["for_each"]; attr != nil {
+		*attrs = append(*attrs, attributeEvidence(attr, prefix, data, iterators))
+	}
+	inner := append(slices.Clone(iterators), iterator)
+	if attr := block.Body.Attributes["labels"]; attr != nil {
+		*attrs = append(*attrs, attributeEvidence(attr, prefix, data, inner))
+	}
+	for _, content := range block.Body.Blocks {
+		doc.evidenceBody(content.Body, prefix+content.Type+".", data, inner, attrs)
 	}
 }
 
 func (doc *document) collectEvidence(body *hclsyntax.Body, data []byte) {
 	for _, block := range body.Blocks {
 		item := evidenceBlock{Type: block.Type, Labels: block.Labels, Line: block.DefRange().Start.Line}
-		doc.evidenceBody(block.Body, "", data, &item.Attrs)
+		doc.evidenceBody(block.Body, "", data, nil, &item.Attrs)
 		doc.Blocks = append(doc.Blocks, item)
 	}
 }
