@@ -107,10 +107,14 @@ that includes the relevant imports or Terraform modules.
 python3 -B /path/to/fractal/fractal_planner.py check-commit typescript web
 python3 -B /path/to/fractal/fractal_planner.py check-commit python backend --policy layout.json
 python3 -B /path/to/fractal/fractal_planner.py check-commit terraform infra
+python3 -B /path/to/fractal/fractal_planner.py check-commit terraform infra --base HEAD
 ```
 
-Fractal reads the active Git index, not working-tree edits. It reports moves
-for changed source files. TypeScript and JavaScript use Next.js feature
+By default Fractal checks what is staged. `--base HEAD` checks every
+uncommitted change instead, including untracked files that Git does not
+ignore. `--base origin/main` also covers the commits already on the branch.
+
+Fractal reports moves for changed source files. TypeScript and JavaScript use Next.js feature
 inference unless you supply `--policy`. Python requires a policy and accepts
 `--source-root`.
 Terraform reports groups involving changed files and possible shared-module
@@ -119,13 +123,14 @@ extraction involving changed modules. It does not run Terraform or touch state.
 For a selective commit, pass `--patch` and pipe the exact draft from
 `draft.diff(silent=True)` into standard input. Fractal applies it to `HEAD`
 in a temporary index and object store. If the draft omits changes such as
-binary replacements, Fractal skips it rather than reviewing a partial commit.
+binary replacements, Fractal refuses it rather than reviewing a partial commit.
 
-Suggestions and scan warnings go to standard error. Neither blocks a commit
-or changes project files or staging. Git may refresh timestamps on objects
-or split-index metadata it already has. Empty output means no suggestion, not
-that a proposed move is safe. Untracked files are not part of the scan, and
-symbolic links and submodules are not followed.
+Results go to standard error, and a completed check always prints one.
+Suggestions and scan warnings exit 0; a check that could not run exits 1 and
+says why. Fractal never changes project files or staging. Git may refresh
+timestamps on objects or split-index metadata it already has. "No suggestions"
+does not mean that a proposed move is safe. Symbolic links and submodules are
+not followed.
 
 ### Supply your own graph
 

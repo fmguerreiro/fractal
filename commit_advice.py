@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,8 @@ _SUFFIXES = {
     "terraform": (".tf", ".tf.json", *_TERRAFORM_TESTS),
 }
 _GIT = ("git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false")
+_USE_BASE = "use --base HEAD to check every uncommitted change, untracked files included"
+_LISTED_PROBLEMS = 5
 
 
 def _git(*args: str, check: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
@@ -29,6 +32,14 @@ def _head() -> str:
     result = _git("rev-parse", "--verify", "--quiet", "HEAD", check=False)
     if result.returncode == 1:
         return ""
+    result.check_returncode()
+    return result.stdout.strip().decode("ascii")
+
+
+def _merge_base(revision: str) -> str:
+    result = _git("merge-base", revision, "HEAD", check=False)
+    if result.returncode == 1:
+        raise ValueError(f"{revision} and HEAD share no history")
     result.check_returncode()
     return result.stdout.strip().decode("ascii")
 
@@ -44,19 +55,33 @@ def _candidate_env(scratch: Path) -> dict[str, str]:
     return {**os.environ, "GIT_INDEX_FILE": str(scratch / "index"), "GIT_OBJECT_DIRECTORY": str(objects)}
 
 
-def _candidate_tree(head: str, patch: bool, env: dict[str, str]) -> str:
-    if patch:
-        data = sys.stdin.buffer.read()
-        if b"\n(whole-file change committed as in the worktree)\n" in data:
-            raise ValueError("the commit draft omits whole-file changes")
-        _git("read-tree", head or "--empty", env=env)
-        if data:
-            subprocess.run([*_GIT, "apply", "--cached", "--whitespace=nowarn", "-"],
-                           input=data, capture_output=True, check=True, env=env)
+def _apply_patch(head: str, env: dict[str, str]) -> None:
+    data = sys.stdin.buffer.read()
+    if not data.strip():
+        raise ValueError(f"the patch is empty, and git diff leaves out untracked files; {_USE_BASE}")
+    if b"\n(whole-file change committed as in the worktree)\n" in data:
+        raise ValueError(f"the commit draft omits whole-file changes; {_USE_BASE}")
+    if not re.search(rb"^(diff --git |--- )", data, re.MULTILINE):
+        raise ValueError("the input is not a unified diff, which happens when diff.external or color is set; "
+                         f"pass git diff --no-ext-diff --no-color --binary, or {_USE_BASE}")
+    _git("read-tree", head or "--empty", env=env)
+    applied = subprocess.run([*_GIT, "apply", "--cached", "--whitespace=nowarn", "-"],
+                             input=data, capture_output=True, env=env)
+    if applied.returncode:
+        raise ValueError(f"the patch does not apply to HEAD: {os.fsdecode(applied.stderr).strip()}; "
+                         "for changes already committed, use --base <revision before them>")
+
+
+def _candidate_tree(head: str, args: argparse.Namespace, env: dict[str, str]) -> str:
+    if args.patch:
+        _apply_patch(head, env)
     else:
         active = Path(os.fsdecode(_git("rev-parse", "--git-path", "index").stdout.removesuffix(b"\n")))
         if active.exists():
-            shutil.copyfile(active, env["GIT_INDEX_FILE"])
+            # Git compares file times with the index's own to spot edits made right after staging.
+            shutil.copy2(active, env["GIT_INDEX_FILE"])
+        if args.base is not None:
+            _git("add", "--all", env=env)
     return _git("write-tree", env=env).stdout.strip().decode("ascii")
 
 
@@ -107,25 +132,45 @@ def _say(message: str) -> None:
 
 def _code_advice(report: dict, changed: set[str]) -> None:
     moves = [move for move in report["preview"]["moves"] if move["from"] in changed]
-    if moves and report["diagnostics"]:
-        _say("dependency scan incomplete; unresolved references or skipped files may affect these suggestions")
+    if report["diagnostics"]:
+        _say("dependency scan incomplete; unresolved references or skipped files may affect this result")
     for move in moves:
         _say(f"consider moving {move['from']} -> {move['to']} ({move['reason']})")
+    if not moves:
+        _say(f"no suggestions for {len(changed)} changed file(s)")
+
+
+def _incomplete_modules(diagnostics: list[dict], roots: set[str]) -> set[str]:
+    problems: dict[str, list[str]] = {}
+    for issue in diagnostics:
+        if issue["root"] in roots:
+            address = f" ({issue['address']})" if "address" in issue else ""
+            problems.setdefault(issue["root"], []).append(
+                f"{issue['file']}:{issue['line']} {issue['reason']}{address}")
+    for root, found in problems.items():
+        more = f"; and {len(found) - _LISTED_PROBLEMS} more" if len(found) > _LISTED_PROBLEMS else ""
+        _say(f"no advice for Terraform module {root}; Fractal cannot analyze "
+             f"{'; '.join(found[:_LISTED_PROBLEMS])}{more}")
+    return set(problems)
 
 
 def _terraform_advice(recommendations: dict, changed: set[str]) -> None:
     roots = {str(path.parent.parent if path.name.endswith(_TERRAFORM_TESTS) and path.parent.name == "tests"
                  else path.parent) for path in map(Path, changed)}
-    if any(issue["root"] in roots for issue in recommendations["diagnostics"]):
-        _say("Terraform layout scan incomplete for a changed module; no advice for that module")
+    analyzed = roots - _incomplete_modules(recommendations["diagnostics"], roots)
+    advice = []
     for group in recommendations["groups"]:
         blocks = group["blocks"]
         if group["kind"] == "group" and any(block["file"] in changed for block in blocks):
             addresses = ", ".join(block["address"] for block in blocks)
-            _say(f"consider grouping {addresses} in {group['destination']} (review only)")
+            advice.append(f"consider grouping {addresses} in {group['destination']} (review only)")
     for item in recommendations["extractions"]:
         if item["kind"] == "review_extraction" and roots.intersection(item["callers"]):
-            _say(f"review shared module for {', '.join(item['blocks'])} across {', '.join(item['callers'])}")
+            advice.append(f"review shared module for {', '.join(item['blocks'])} across {', '.join(item['callers'])}")
+    if analyzed and not advice:
+        advice.append(f"no suggestions for Terraform module(s) {', '.join(sorted(analyzed))}")
+    for message in advice:
+        _say(message)
 
 
 def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: set[str]) -> None:
@@ -150,6 +195,13 @@ def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: s
         _code_advice(report, changed)
 
 
+def _nothing_to_check(args: argparse.Namespace, directory: str) -> str:
+    files = f"nothing to check: no {args.language} files under {directory}"
+    if args.base is not None:
+        return f"{files} changed since {args.base}"
+    return f"{files} are {'in the patch' if args.patch else 'staged'}; {_USE_BASE}"
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="fractal_planner.py check-commit",
                                      description="Advise on layout in a proposed Git commit without changing its files.")
@@ -157,26 +209,34 @@ def main(argv: list[str]) -> int:
     parser.add_argument("directory", nargs="?", default=".", help="Checkout-relative source directory")
     parser.add_argument("--policy", help="Checkout-relative policy in the proposed commit; required for Python")
     parser.add_argument("--source-root", action="append", default=[], help="Python import root in the proposed commit")
-    parser.add_argument("--patch", action="store_true", help="Read a Git patch from stdin and check it against HEAD")
+    candidate = parser.add_mutually_exclusive_group()
+    candidate.add_argument("--base", metavar="REV", help="Check the worktree, untracked files included, against the "
+                           "commit where it diverged from REV, instead of checking the index")
+    candidate.add_argument("--patch", action="store_true", help="Read a Git patch from stdin and check it against HEAD")
     args = parser.parse_args(argv)
     try:
         directory = _policy_path(args.directory)
         if Path.cwd() != Path(os.fsdecode(_git("rev-parse", "--show-toplevel").stdout.rstrip(b"\n"))).resolve():
             raise ValueError("run check-commit from the worktree root")
         head = _head()
+        base = head if args.base is None else _merge_base(args.base)
         with tempfile.TemporaryDirectory(prefix="fractal-commit-") as temporary:
             scratch = Path(temporary)
             env = _candidate_env(scratch)
-            tree = _candidate_tree(head, args.patch, env)
-            changed = {path for path in _changed_paths(head, tree, env)
+            tree = _candidate_tree(head, args, env)
+            changed = {path for path in _changed_paths(base, tree, env)
                        if path.endswith(_SUFFIXES[args.language]) and _within(path, directory)}
-            if changed:
-                snapshot = scratch / "snapshot"
-                snapshot.mkdir()
-                _snapshot(tree, snapshot, env)
-                _advise(args, directory, snapshot, changed)
+            if not changed:
+                _say(_nothing_to_check(args, directory))
+                return 0
+            snapshot = scratch / "snapshot"
+            snapshot.mkdir()
+            _snapshot(tree, snapshot, env)
+            _advise(args, directory, snapshot, changed)
     except subprocess.CalledProcessError as error:
-        _say(f"commit layout check skipped: {os.fsdecode(error.stderr).strip()}")
+        _say(f"commit layout check did not run: {os.fsdecode(error.stderr).strip()}")
+        return 1
     except (OSError, ValueError) as error:
-        _say(f"commit layout check skipped: {error}")
+        _say(f"commit layout check did not run: {error}")
+        return 1
     return 0

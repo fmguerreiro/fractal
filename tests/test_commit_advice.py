@@ -32,9 +32,9 @@ class CommitAdviceTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
 
-    def run_cli(self, args, **kwargs):
+    def run_cli(self, args, exit_code=0, **kwargs):
         result = subprocess.run(args, cwd=self.root, env=self.env, capture_output=True, text=True, **kwargs)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, exit_code, result.stderr)
         return result
 
     def git(self, *args):
@@ -44,12 +44,12 @@ class CommitAdviceTests(unittest.TestCase):
         self.git("add", "--all")
         self.git("commit", "--quiet", "-m", "Initial layout")
 
-    def check(self, *args, patch=None):
+    def check(self, *args, patch=None, exit_code=0):
         status = self.git("status", "--porcelain")
         command = [sys.executable, "-B", str(CLI), "check-commit", *args]
         if patch is not None:
             command.append("--patch")
-        advice = self.run_cli(command, input=patch).stderr
+        advice = self.run_cli(command, exit_code, input=patch).stderr
         self.assertEqual(self.git("status", "--porcelain"), status)
         return advice
 
@@ -72,9 +72,9 @@ class CommitAdviceTests(unittest.TestCase):
                                       cwd=self.root, env=self.env, text=True).strip()
         self.assertNotIn(oid, self.git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))
         self.assertNotIn(LABEL, advice)
-        self.assertEqual(self.check("typescript", "web"), "")
+        self.assertIn("no suggestions", self.check("typescript", "web"))
         omitted = patch + "diff --git a/logo.png b/logo.png\n(whole-file change committed as in the worktree)\n"
-        self.assertIn("omits whole-file changes", self.check("typescript", "web", patch=omitted))
+        self.assertIn("omits whole-file changes", self.check("typescript", "web", patch=omitted, exit_code=1))
 
     @unittest.skipUnless(shutil.which("node"), "TypeScript advice requires Node.js")
     def test_typescript_does_not_load_unstaged_absolute_config(self):
@@ -83,7 +83,7 @@ class CommitAdviceTests(unittest.TestCase):
         self.put("web/tsconfig.json", '{"extends": "' + outside.as_posix() + '"}')
         self.put("web/entry.ts", "export const value = 1;")
         self.git("add", "--", "web")
-        self.assertIn("unstaged.json", self.check("typescript", "web"))
+        self.assertIn("unstaged.json", self.check("typescript", "web", exit_code=1))
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript advice requires Node.js")
     def test_next_jsx_does_not_require_a_typescript_config(self):
@@ -133,10 +133,55 @@ class CommitAdviceTests(unittest.TestCase):
         self.assertIn("across infra/dev, infra/prod", advice)
         self.assertNotIn("infra/prod/feature.tf", advice)
         self.assertNotIn("infra/untouched", advice)
-        self.assertNotIn("incomplete", advice)
+        self.assertNotIn("no advice", advice)
         self.put("infra/dev/tests/check.tftest.hcl", "")
         self.git("add", "--", "infra/dev/tests/check.tftest.hcl")
         advice = self.check("terraform", "infra")
-        self.assertIn("incomplete", advice)
+        self.assertIn("no advice for Terraform module infra/dev; ", advice)
+        self.assertIn("infra/dev/tests/check.tftest.hcl:1 Terraform test references are not indexed", advice)
         self.assertNotIn("consider grouping", advice)
         self.assertNotIn("review shared module", advice)
+        self.assertNotIn("no suggestions", advice)
+
+    @unittest.skipUnless(shutil.which("go"), "Terraform advice requires Go")
+    def test_base_covers_committed_unstaged_and_untracked_files(self):
+        self.git("config", "diff.external", "false")
+        self.put("infra/feature.tf", 'resource "example_identity" "ci" {}\n'
+                 'resource "example_role" "ci" { identity = example_identity.ci.id }\n')
+        self.baseline()
+        base = self.git("rev-parse", "HEAD").strip()
+        self.put("infra/new.tf", 'resource "example_key" "ci" { identity = example_identity.ci.id }\n')
+        suggestion = "consider grouping example_identity.ci, example_key.ci, example_role.ci in infra/feature.tf"
+        self.assertIn("nothing to check", self.check("terraform", "infra"))
+        self.assertIn(suggestion, self.check("terraform", "infra", "--base", "HEAD"))
+        self.baseline()
+        self.assertIn("nothing to check", self.check("terraform", "infra", "--base", "HEAD"))
+        self.assertIn(suggestion, self.check("terraform", "infra", "--base", base))
+        self.put("infra/feature.tf", 'resource "example_identity" "ci" {}\n')
+        self.assertIn("no suggestions for Terraform module(s) infra",
+                      self.check("terraform", "infra", "--base", "HEAD"))
+
+    def test_base_ignores_changes_made_only_upstream(self):
+        self.put("infra/main.tf", "")
+        self.baseline()
+        branch = self.git("rev-parse", "HEAD").strip()
+        self.put("infra/upstream.tf", "")
+        self.baseline()
+        upstream = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "--quiet", "--detach", branch)
+        self.assertIn("nothing to check", self.check("terraform", "infra", "--base", upstream))
+
+    def test_unusable_patches_fail_and_name_the_fix(self):
+        self.put("infra/main.tf", "one\n")
+        self.baseline()
+        self.put("infra/main.tf", "two\n")
+        patch = self.git("diff", "--no-ext-diff", "--no-color")
+        for unusable, fix in (("infra/main.tf --- HCL\n1 one    1 two\n", "--no-ext-diff"),
+                              (self.git("diff", "--no-ext-diff", "--color=always"), "--no-color"),
+                              ("", "untracked files"),
+                              (patch.replace("-one", "-other"), "does not apply to HEAD")):
+            with self.subTest(fix=fix):
+                advice = self.check("terraform", "infra", patch=unusable, exit_code=1)
+                self.assertIn("did not run", advice)
+                self.assertIn(fix, advice)
+                self.assertIn("--base", advice)
