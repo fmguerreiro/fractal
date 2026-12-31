@@ -17,11 +17,11 @@ TypeScript and JavaScript scans need the [compiler install](../README.md#install
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
-Code scans index references in tests as well as production files, but tests are observers: their references do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag unsupported or unresolved references; the scan does not verify third-party packages or detect every framework convention. Scan output is for preview; applying Python or TypeScript moves requires a separately checked graph.
+Code scans index references in tests as well as production files, but tests are observers: their references do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag unsupported or unresolved references; the scan does not verify third-party packages or detect every framework convention. Scan graphs are previews and cannot authorize writes; use a full-checkout policy scan or a separately checked graph to apply supported moves.
 
 ### Language adapters
 
-Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua scans require their [optional parser extras](../README.md#install). They support policies and staged commit reviews, but cannot apply moves.
+Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua scans require their [optional parser extras](../README.md#install). They support policies, staged commit reviews, and [rewriting a conservative subset](#apply-code-moves).
 
 | Adapter | Resolved references and limits |
 | --- | --- |
@@ -82,7 +82,42 @@ Code scans propose no moves by default. Pass `--policy path/to/policy.json` to m
 }
 ```
 
-`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, and Python package initializers remain fixed, except that co-located Go tests can move with their package.
+`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, and Python package initializers remain fixed, except that co-located Go tests can move with their package. Policies containing `sharedHomes` cannot be used with `--diff` or `--apply`.
+
+### Apply code moves
+
+From the checkout root, scan the whole checkout with a policy. For example, choose a helper used by one Ruby file:
+
+```json
+{"movable": ["app/helper.rb"]}
+```
+
+Save this as `layout.json`, then run:
+
+```sh
+fractal scan ruby . --policy layout.json --diff
+fractal scan ruby . --policy layout.json --apply
+```
+
+Replace `ruby` with one of the adapters below and the policy path with your own. Python and TypeScript use the checked-graph workflow instead. Both commands return a JSON report whose `diff` field contains rename lines and unified source diffs. `--diff` does not change project files; `--apply` validates again and writes the moves and reference edits. The directory must be the checkout root, the policy must be inside it, and `sharedHomes` is not supported in this workflow. The diff is not an authorization token: review it and keep the checkout unchanged before applying.
+
+The supported subset depends on the language:
+
+| Adapter | Supported rewrite subset and important limits |
+| --- | --- |
+| Ruby | Literal `require_relative` references; conventional Rails autoloaded constants and declarations when Rails is detected. Custom loaders, ambiguous constants, dynamic references and unsupported namespace moves are refused. |
+| PHP | Composer PSR-4 class paths and supported literal includes. Ambiguous mappings, dynamic class references and unsupported namespace or include forms are refused. |
+| Go | Whole packages in a single module, with local import paths rewritten. Workspaces, vendoring, cgo and affected embed directives are unsupported; internal package visibility must remain valid. |
+| Java | Whole packages with directory-backed package names and supported imports and qualified references. |
+| Kotlin | Whole packages with directory-backed package names and supported imports and qualified references. |
+| C# | Whole packages with directory-backed namespaces and supported using directives and qualified references. Global usings are not propagated between files. |
+| Rust | Explicit sibling modules moved into an existing module, with supported module declarations and `use` paths. Moves that change restricted visibility, involve unsupported attributes or macros, or require rewriting other paths are refused. |
+| Dart | Literal relative and same-package imports and exports. Rewriting part relationships, conditional imports, or imports across package boundaries is unsupported. |
+| Lua | Literal, unshadowed `require` calls resolved within the scan directory. Dynamic, ambiguous or unresolved names and moves outside the search root are refused. |
+
+Package moves require every member to be eligible and reject untracked package resources or occupied destinations. Fractal checks the rewritten tree for diagnostics, matching discovered references and a stable placement, but this is not a build or a proof of behavior. Review framework conventions, dynamic references, resources and external consumers, then run your project's tests and other validation.
+
+The rewrite workflow uses a nonblocking POSIX checkout lock during validation and publication; other processes that do not use the lock can still modify files. Fractal checks for changes before publication and attempts to roll back on failure. If a process is interrupted, the next `--apply` attempts recovery before proceeding; `--diff` refuses while recovery is pending. Recovery refuses to overwrite files that no longer match the recorded states, so preserve conflicting edits and resolve the reported problem before retrying.
 
 ### Review a proposed commit
 
@@ -143,7 +178,7 @@ To apply checked moves, run from the project root with a graph file inside that 
 fractal path/to/graph.json --apply
 ```
 
-Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua are preview-only, even when a reference is rewriteable. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
+Checked-graph application supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. For the other code adapters, use [a full-checkout policy scan](#apply-code-moves). Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
 
 New Python folders have no `__init__.py`. If you build with setuptools' `find_packages`, switch to `find_namespace_packages` or add the file yourself; otherwise the built package leaves out the moved files.
 
@@ -168,7 +203,7 @@ Deployment roots, shared modules, and paths found in documentation or scripts st
 
 Define `LANGUAGE` in `fractal/<language>/adapter.py` and register it in `fractal/registry.py`. The [Ruby adapter](../fractal/ruby/adapter.py) shows how to return source roots, references and diagnostics from the scan inventory. Keep optional parsers lazy so other languages work without them.
 
-Files stay fixed until `classify` marks them eligible and a policy selects them. A `rewriteable` edge permits a preview, not a write. Only declare `apply` and `apply_extensions` if the rewriter validates the checked graph against the source before writing.
+Files stay fixed until `classify` marks them eligible and a policy selects them. A `rewriteable` edge permits a preview, not a write. The policy-scan workflow requires a `rewrite` implementation; checked-graph application uses `apply` and `apply_extensions` and must validate the graph against the source before writing.
 
 Add a fixture to [the shared contract tests](../tests/test_languages.py). Test unresolved and unsupported references, scan directory limits and staged commit advice for the new language.
 

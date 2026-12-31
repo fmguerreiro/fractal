@@ -49,6 +49,42 @@ class Discovery:
 
 
 @dataclass
+class Rewrite:
+    context: ScanContext
+    discovery: Discovery
+    units: dict[str, str]
+    moves: dict[str, str] = field(init=False)
+    edits: dict[str, list[tuple[int, int, bytes]]] = field(default_factory=dict, init=False)
+
+    def __post_init__(self) -> None:
+        if self.discovery.members:
+            self.moves = {file: str(PurePosixPath(new) / PurePosixPath(file).name)
+                          for old, new in self.units.items() for file in self.discovery.members[old]}
+        else:
+            self.moves = self.units
+
+    def destination(self, file: str) -> str:
+        return self.moves.get(file, file)
+
+    def replace(self, file: str, start: int, end: int, text: str | bytes) -> None:
+        data = text.encode() if isinstance(text, str) else text
+        self.edits.setdefault(file, []).append((start, end, data))
+
+    def render(self, file: str, source: bytes) -> bytes:
+        if file not in self.edits:
+            return source
+        parts = []
+        offset = 0
+        for start, end, data in sorted(self.edits[file]):
+            if not offset <= start <= end <= len(source):
+                raise ValueError(f"overlapping or invalid source edits: {file}")
+            parts.extend((source[offset:start], data))
+            offset = end
+        parts.append(source[offset:])
+        return b''.join(parts)
+
+
+@dataclass
 class FileRole:
     owns: bool
     eligible: bool
@@ -85,3 +121,5 @@ class Language:
     infer: Callable[[str, list[dict[str, Any]]], tuple[dict[str, Any], dict[str, Any]]] | None = None
     apply: Callable[[dict[str, Any], Path, Path], dict[str, Any]] | None = None
     apply_extensions: tuple[str, ...] = ()
+    rewrite: Callable[[Rewrite], None] | None = None
+    manifests: tuple[str, ...] = ()

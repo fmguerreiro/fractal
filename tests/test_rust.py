@@ -54,6 +54,23 @@ class RustTests(unittest.TestCase):
         self.assertEqual(edges, {(e['from'], e['to'], e.get('ownership', True)) for e in again.edges})
         self.assertEqual(result.fixed, again.fixed)
 
+    def test_absolute_import_does_not_hide_local_group_members(self):
+        self.put("src/lib.rs", "mod helper; mod screen;")
+        self.put("src/helper.rs", "pub struct Thing;")
+        self.put("src/screen.rs", "use {::std::fmt, crate::helper::Thing};")
+        result = self.scan()
+        self.assertEqual([e["to"] for e in result.edges if e["from"] == "src/screen.rs"], ["src/helper.rs"])
+        self.assertEqual([d["file"] for d in result.diagnostics], ["src/screen.rs"])
+
+    def test_raw_module_names_resolve_to_unescaped_filenames(self):
+        self.put("src/lib.rs", "mod r#type; mod screen; mod r#match { pub struct Value; }")
+        self.put("src/type.rs", "pub struct Thing;")
+        self.put("src/screen.rs", "use crate::{r#type::Thing, r#match::Value};")
+        result = self.scan()
+        self.assertFalse(result.diagnostics)
+        self.assertEqual({e["to"] for e in result.edges if e["from"] == "src/screen.rs"},
+                         {"src/type.rs", "src/lib.rs"})
+
     def test_ambiguous_and_unsupported_modules_are_pinned_and_diagnosed(self):
         self.put("src/lib.rs", 'mod duplicate; #[path = "custom.rs"] mod custom;\n')
         self.put("src/duplicate.rs", "")

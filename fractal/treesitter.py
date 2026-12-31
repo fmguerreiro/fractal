@@ -34,7 +34,7 @@ def sources(context: ScanContext, language: str, diagnostics: list[dict[str, Any
         if root.has_error:
             if fixed is not None:
                 fixed.add(file)
-            error = next(node for node in walk(root) if node.is_error or node.is_missing)
+            error = next((node for node in walk(root) if node.is_error or node.is_missing), root)
             diagnostics.append({"file": file, "line": error.start_point.row + 1,
                                 "reason": f"malformed {language} syntax"})
         else:

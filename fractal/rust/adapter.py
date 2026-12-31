@@ -9,10 +9,12 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from fractal.language import Discovery, FileRole, Language, ScanContext, default_private_directory, is_owner
+from fractal.rust._syntax import _imports, _text
 from fractal.treesitter import sources, walk
 
 if TYPE_CHECKING:
     from tree_sitter import Node
+    from fractal.language import Rewrite
 
 
 def classify(path: PurePosixPath) -> FileRole:
@@ -30,10 +32,6 @@ def _test_attribute(attribute: str) -> bool:
     return bool(re.fullmatch(r"#!?\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))\s*\]", attribute))
 
 
-def _text(node: Node, source: bytes) -> str:
-    return source[node.start_byte:node.end_byte].decode("utf-8")
-
-
 def _attribute(node: Node, source: bytes) -> str:
     parts = []
     start = node.start_byte
@@ -43,33 +41,6 @@ def _attribute(node: Node, source: bytes) -> str:
             start = child.end_byte
     parts.append(source[start:node.end_byte])
     return b" ".join(parts).decode("utf-8")
-
-
-def _imports(node: Node, source: bytes, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
-    if node.type == "scoped_use_list":
-        path = node.child_by_field_name("path")
-        group = node.child_by_field_name("list")
-        if path is None or group is None:
-            raise ValueError("unsupported Rust use declaration")
-        return _imports(group, source, prefix + tuple(_text(path, source).split("::")))
-    if node.type == "use_list":
-        return [item for child in node.named_children if not child.is_extra
-                for item in _imports(child, source, prefix)]
-    if node.type == "use_as_clause":
-        path = node.child_by_field_name("path")
-        if path is None:
-            raise ValueError("unsupported Rust use alias")
-        return _imports(path, source, prefix)
-    if node.type == "use_wildcard":
-        if not node.named_children:
-            return [prefix]
-        return _imports(node.named_children[0], source, prefix)
-    if node.type in {"identifier", "scoped_identifier", "crate", "self", "super"}:
-        parts = tuple(_text(node, source).split("::"))
-        if parts == ("self",) and prefix:
-            return [prefix]
-        return [prefix + parts]
-    raise ValueError("unsupported Rust use declaration")
 
 
 def discover(context: ScanContext) -> Discovery:
@@ -118,7 +89,7 @@ def discover(context: ScanContext) -> Discovery:
                     issue(file, node, "unsupported Rust module declaration")
                     attributes = []
                     continue
-                name = _text(name_node, source)
+                name = _text(name_node, source).removeprefix("r#")
                 child_module = module + (name,)
                 inner = node.child_by_field_name("body")
                 conditional_attributes = [a for a in attributes
@@ -157,7 +128,8 @@ def discover(context: ScanContext) -> Discovery:
                         fixed.add(file)
                     else:
                         target = candidates[0]
-                        edges.append({"from": file, "to": target, "rewriteable": True, "ownership": False})
+                        edges.append({"from": file, "to": target, "rewriteable": True,
+                                      "ownership": False, "declaration": True})
                         child_dir = directory / name
                         child_source, child_tree = parsed[target]
                         visit(crate, target, child_module, child_dir, child_tree, child_source, stack | {target}, is_test)
@@ -241,5 +213,11 @@ def discover(context: ScanContext) -> Discovery:
     return Discovery(roots, edges, diagnostics, fixed=fixed)
 
 
+def rewrite(plan: Rewrite) -> None:
+    from fractal.rust.rewrite import rewrite as rewrite_modules
+
+    rewrite_modules(plan)
+
+
 LANGUAGE = Language(name="rust", extensions=(".rs",), discover=discover, classify=classify,
-                    private_directory=_private_directory)
+                    private_directory=_private_directory, rewrite=rewrite)

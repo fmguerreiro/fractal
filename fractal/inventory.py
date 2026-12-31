@@ -21,7 +21,8 @@ def _linked_target(root: Path, path: Path) -> Path | None:
 
 
 def list_sources(root: Path, directory: Path, suffixes: tuple[str, ...], *,
-               follow_links: bool = False) -> tuple[list[str], list[dict], list[str]]:
+               follow_links: bool = False, filenames: tuple[str, ...] = (),
+               check_excluded: bool = False) -> tuple[list[str], list[dict], list[str]]:
     def fail(error: OSError):
         raise error
 
@@ -30,6 +31,7 @@ def list_sources(root: Path, directory: Path, suffixes: tuple[str, ...], *,
     linked_files = set()
     walked = set()
     pending = [directory]
+    excluded = EXCLUDED_DIRS - {"build", "dist", "coverage", "venv"} if check_excluded else EXCLUDED_DIRS
     for start in pending:
         for parent, dirs, names in os.walk(start, onerror=fail):
             base = Path(parent)
@@ -40,8 +42,8 @@ def list_sources(root: Path, directory: Path, suffixes: tuple[str, ...], *,
                     dirs.clear()
                     continue
                 walked.add(identity)
-            dirs[:] = sorted(set(dirs) - EXCLUDED_DIRS)
-            for name in [*dirs, *(name for name in sorted(names) if Path(name).suffix in suffixes)]:
+            dirs[:] = sorted(set(dirs) - excluded)
+            for name in [*dirs, *(name for name in sorted(names) if name in filenames or Path(name).suffix in suffixes)]:
                 path = base / name
                 relative = path.relative_to(root).as_posix()
                 if path.is_symlink():
@@ -53,6 +55,8 @@ def list_sources(root: Path, directory: Path, suffixes: tuple[str, ...], *,
                     else:
                         diagnostics.append({"file": relative, "line": 1, "reason": "symbolic path not scanned"})
                 elif name not in dirs and path.is_file():
+                    if check_excluded and EXCLUDED_DIRS.intersection(path.relative_to(root).parts[:-1]):
+                        raise ValueError(f"excluded directory contains a source or manifest: {relative}")
                     if start == directory:
                         files.append(relative)
                     else:

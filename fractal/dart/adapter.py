@@ -12,6 +12,7 @@ from fractal.treesitter import sources, walk
 
 if TYPE_CHECKING:
     from tree_sitter import Node
+    from fractal.language import Rewrite
 
 
 _NAME = re.compile(r"^name:\s*(?:([a-z][a-z0-9_]*)|'([a-z][a-z0-9_]*)'|\"([a-z][a-z0-9_]*)\")\s*(?:#.*)?$")
@@ -102,4 +103,59 @@ def discover(context: ScanContext) -> Discovery:
     return Discovery(roots, edges, diagnostics, fixed=fixed)
 
 
-LANGUAGE = Language(name="dart", extensions=(".dart",), discover=discover, classify=classify)
+def rewrite(plan: Rewrite) -> None:
+    context = plan.context
+    diagnostics: list[dict[str, Any]] = []
+    packages: dict[Path, tuple[str, str] | None] = {}
+
+    def package(file: str) -> tuple[str, str] | None:
+        path = manifest(context, file, "pubspec.yaml")
+        if path is None:
+            return None
+        if path not in packages:
+            packages[path] = _package(path, context.root)
+        return packages[path]
+
+    for file, source, root in sources(context, "dart", diagnostics):
+        new_file = plan.destination(file)
+        if new_file != file and manifest(context, file, "pubspec.yaml") != manifest(context, new_file, "pubspec.yaml"):
+            raise ValueError(f"Dart file crosses package boundary: {file}")
+        for node in root.named_children:
+            if node.type in ("part_directive", "part_of_directive"):
+                raise ValueError(f"rewriting Dart parts is unsupported: {file}")
+            if node.type != "import_or_export":
+                continue
+            descendants = list(walk(node))
+            if any(child.type == "configuration_uri" for child in descendants):
+                raise ValueError(f"rewriting conditional Dart imports is unsupported: {file}")
+            for literal in (child for child in descendants if child.type == "uri"):
+                uri = _literal(literal, source)
+                old_package = package(file) if uri.startswith("package:") else None
+                target = _target(file, uri, old_package)
+                new_file = plan.destination(file)
+                new_target = plan.destination(target)
+                if new_file == file and new_target == target:
+                    continue
+                source_manifest = manifest(context, file, "pubspec.yaml")
+                target_manifest = manifest(context, target, "pubspec.yaml")
+                if (source_manifest != target_manifest
+                        or target_manifest != manifest(context, new_target, "pubspec.yaml")):
+                    raise ValueError(f"Dart import crosses package boundary: {uri}")
+                if old_package is not None:
+                    new_package = package(new_file)
+                    lib = posixpath.join(old_package[1], "lib")
+                    relative = posixpath.relpath(new_target, lib)
+                    if (new_package != old_package or relative == ".."
+                            or relative.startswith("../")):
+                        raise ValueError(f"Dart package import crosses package boundary: {uri}")
+                    new_uri = f"package:{old_package[0]}/{relative}"
+                else:
+                    new_uri = posixpath.relpath(new_target, posixpath.dirname(new_file) or ".")
+                if new_uri != uri:
+                    plan.replace(file, literal.start_byte + 1, literal.end_byte - 1, new_uri)
+    if diagnostics:
+        raise ValueError(f"cannot rewrite malformed Dart sources: {diagnostics[0]}")
+
+
+LANGUAGE = Language(name="dart", extensions=(".dart",), discover=discover, classify=classify,
+                    rewrite=rewrite, manifests=("pubspec.yaml",))

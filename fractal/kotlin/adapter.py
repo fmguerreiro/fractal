@@ -6,11 +6,13 @@ from functools import partial
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from fractal.dotted import relocate
 from fractal.language import FileRole, Language, is_owner
 from fractal.packages import PackageSource, Reference, discover
 
 if TYPE_CHECKING:
     from tree_sitter import Node
+    from fractal.language import Rewrite
 
 
 def _identifier(node: Node) -> str:
@@ -63,5 +65,10 @@ def classify(path: PurePosixPath) -> FileRole:
     return FileRole(owns=owned, eligible=owned)
 
 
+def rewrite(plan: Rewrite) -> None:
+    relocate(plan, "kotlin", parse)
+
+
 LANGUAGE = Language(name="kotlin", extensions=(".kt", ".kts"),
-                    discover=partial(discover, "kotlin", parse, classify), classify=classify)
+                    discover=partial(discover, "kotlin", parse, classify), classify=classify,
+                    rewrite=rewrite)

@@ -6,12 +6,14 @@ from functools import partial
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from fractal.dotted import relocate
 from fractal.language import FileRole, Language, is_owner
 from fractal.packages import PackageSource, Reference, discover
 from fractal.treesitter import walk
 
 if TYPE_CHECKING:
     from tree_sitter import Node
+    from fractal.language import Rewrite
 
 
 _TYPES = {
@@ -57,5 +59,10 @@ def parse(file: str, node: Node) -> PackageSource:
     return PackageSource(name, references, symbols, fixed=not name)
 
 
+def rewrite(plan: Rewrite) -> None:
+    relocate(plan, "java", parse)
+
+
 LANGUAGE = Language(name="java", extensions=(".java",),
-                    discover=partial(discover, "java", parse, classify), classify=classify)
+                    discover=partial(discover, "java", parse, classify), classify=classify,
+                    rewrite=rewrite)

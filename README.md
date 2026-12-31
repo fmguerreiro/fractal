@@ -3,8 +3,8 @@
 Fractal reads your imports and shows where each file should live: beside the code that uses it, or in a shared folder when several features need it.
 
 - **Folders show ownership.** A helper used only by the login form sits under the login form, so you can see what a change might affect.
-- **Preview before anything moves.** Scans never write project files. Each report lists the proposed moves and why other files stay put.
-- **Imports move with the files.** Applying a checked plan rewrites supported Python and TypeScript imports, or Terraform module paths. Fractal refuses references it can't rewrite safely.
+- **Preview before anything moves.** Scans are read-only unless you pass `--apply`. Each report lists the proposed moves and why other files stay put.
+- **Imports move with the files.** Applying a checked plan rewrites supported references in code or Terraform module paths. Fractal refuses references it can't rewrite safely.
 - **Catch misplaced files before you commit.** `check-commit` reviews your changes without touching them.
 
 It scans TypeScript, JavaScript, Python, Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart, Lua and Terraform.
@@ -75,7 +75,14 @@ An import doesn't prove who owns a file, so you decide what can move. Without `-
 
 In Python, files used only by `login.py` go in `_login/`, because a `login/` folder would share its import name.
 
-Scan output is preview only. Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua support policy-based previews and commit reviews, but not `--apply`. To move files, supply a [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript, or use [`--apply` for Terraform](docs/reference.md#terraform). Review the diff and run your tests afterwards.
+To preview and apply supported code moves, scan the **entire checkout** from its root with a policy:
+
+```sh
+fractal scan ruby . --policy layout.json --diff
+fractal scan ruby . --policy layout.json --apply
+```
+
+Both commands return JSON with a `diff` string; only `--apply` writes project files. These commands reject policies with `sharedHomes`. Review the diff and run your project's tests afterwards. See [applying code moves](docs/reference.md#apply-code-moves) for supported language subsets and recovery. Scan graphs are previews and cannot authorize writes; alternatively, provide a separately [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript, or use [`--apply` for Terraform](docs/reference.md#terraform).
 
 ## More
 

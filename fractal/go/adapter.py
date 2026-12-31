@@ -2,24 +2,17 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path, PurePosixPath
 
 from fractal.language import Discovery, FileRole, Language, ScanContext, is_owner, manifest
 from fractal.packages import inventory
 from fractal.treesitter import sources, walk
+from fractal.go.rewrite import module_name, rewrite
 
 
 def classify(path: PurePosixPath) -> FileRole:
     eligible = is_owner(path) and not {"vendor", "testdata"}.intersection(path.parts[:-1])
     return FileRole(owns=eligible and not path.name.endswith("_test.go"), eligible=eligible)
-
-
-def _module(path: Path) -> str:
-    match = re.search(r'(?m)^[ \t]*module[ \t]+([^\s]+)', path.read_text(encoding="utf-8"))
-    if not match:
-        raise ValueError(f"missing module directive: {path}")
-    return match[1].strip('"`')
 
 
 def discover(context: ScanContext) -> Discovery:
@@ -34,7 +27,7 @@ def discover(context: ScanContext) -> Discovery:
             result.fixed.add(directory)
             continue
         if path not in modules:
-            modules[path] = _module(path)
+            modules[path] = module_name(path)
         paths[directory] = path
         relative = (context.root / directory).relative_to(path.parent)
         if not relative.parts:
@@ -79,4 +72,5 @@ def discover(context: ScanContext) -> Discovery:
     return result
 
 
-LANGUAGE = Language(name="go", extensions=(".go",), discover=discover, classify=classify)
+LANGUAGE = Language(name="go", extensions=(".go",), discover=discover, classify=classify,
+                    rewrite=rewrite, manifests=("go.mod", "go.work"))

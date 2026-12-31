@@ -22,7 +22,7 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Plan file or Terraform module placement, or apply checked moves.",
         epilog="commands:\n"
-               "  fractal scan --help          discover dependencies and preview moves\n"
+               "  fractal scan --help          discover dependencies, preview or apply moves\n"
                "  fractal check-commit --help  review the layout of a proposed Git commit",
     )
     parser.add_argument("graph", help="Graph JSON path, -, or Terraform directory")
