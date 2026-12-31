@@ -12,7 +12,15 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
+csharp = ["tree-sitter==0.25.2", "tree-sitter-c-sharp==0.25.1"]
+dart = ["tree-sitter==0.25.2", "tree-sitter-dart==0.1.0"]
+go = ["tree-sitter==0.25.2", "tree-sitter-go==0.25.0"]
+java = ["tree-sitter==0.25.2", "tree-sitter-java==0.23.5"]
+kotlin = ["tree-sitter==0.25.2", "tree-sitter-kotlin==1.2.0"]
+lua = ["tree-sitter==0.25.2", "tree-sitter-lua==0.5.0"]
+php = ["tree-sitter==0.25.2", "tree-sitter-php==0.26.0"]
 ruby = ["tree-sitter==0.25.2", "tree-sitter-ruby==0.23.1"]
+rust = ["tree-sitter==0.25.2", "tree-sitter-rust==0.24.2"]
 
 [project.urls]
 Repository = "https://github.com/fmguerreiro/fractal"

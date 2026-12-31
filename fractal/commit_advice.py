@@ -130,13 +130,18 @@ def _say(message: str) -> None:
 
 
 def _code_advice(report: dict, changed: set[str]) -> None:
+    packages = report["graph"].get("unit") == "package"
+    if packages:
+        changed = {str(Path(path).parent) for path in changed}
+        changed.intersection_update(entry["path"] for entry in report["graph"]["files"])
     moves = [move for move in report["preview"]["moves"] if move["from"] in changed]
     if report["diagnostics"]:
         _say("dependency scan incomplete; unresolved references or skipped files may affect this result")
     for move in moves:
         _say(f"consider moving {move['from']} -> {move['to']} ({move['reason']})")
     if not moves:
-        _say(f"no suggestions for {len(changed)} changed file(s)")
+        unit = "package" if packages else "file"
+        _say(f"no suggestions for {len(changed)} changed {unit}(s)")
 
 
 def _incomplete_modules(diagnostics: list[dict], roots: set[str]) -> set[str]:

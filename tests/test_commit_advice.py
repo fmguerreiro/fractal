@@ -54,6 +54,19 @@ class CommitAdviceTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), status)
         return advice
 
+    @unittest.skipUnless(importlib.util.find_spec("tree_sitter") and importlib.util.find_spec("tree_sitter_go"),
+                         "Go scans require the optional Go dependencies")
+    def test_deleting_a_member_reviews_the_surviving_package(self):
+        self.put("go.mod", "module example.org/app\n")
+        self.put("screen/screen.go", 'package screen\nimport "example.org/app/helper"\n')
+        self.put("helper/util.go", "package helper\n")
+        self.put("helper/util_test.go", "package helper_test\n")
+        self.put("policy.json", '{"movable":["helper"]}')
+        self.baseline()
+        self.git("rm", "helper/util_test.go")
+        self.put("go.mod", "module unstaged.example\n")
+        self.assertIn("helper -> screen/helper", self.check("go", "--policy", "policy.json"))
+
     @unittest.skipUnless(shutil.which("node"), "TypeScript advice requires Node.js")
     def test_selected_typescript_patch_ignores_other_staged_files(self):
         self.put("tsconfig.base.json", "{}")

@@ -33,6 +33,7 @@ class Graph:
     features: dict[str, list[PurePosixPath]]  # Only roots that opted into feature placement.
     files: dict[str, File]
     edges: list[Edge]
+    packages: bool
 
 
 def _object(value: Any, name: str) -> dict[str, Any]:
@@ -79,7 +80,7 @@ def feature_at(
     return next((feature for feature in features if within(directory, feature, case_sensitive)), None)
 
 
-def find_conflicts(paths: dict[str, PurePosixPath], case_sensitive: bool) -> set[str]:
+def find_conflicts(paths: dict[str, PurePosixPath], case_sensitive: bool, packages: bool = False) -> set[str]:
     """Detect duplicate destinations and files used as directories."""
     owners: dict[tuple[str, ...], str] = {}
     conflicts: set[str] = set()
@@ -89,6 +90,8 @@ def find_conflicts(paths: dict[str, PurePosixPath], case_sensitive: bool) -> set
             conflicts.update((owners[key], id))
         else:
             owners[key] = id
+    if packages:
+        return conflicts
     for id, path in paths.items():
         key = _key(path, case_sensitive)
         for length in range(1, len(key)):
@@ -151,6 +154,7 @@ def _parse_files(
     roots: dict[str, PurePosixPath],
     features: dict[str, list[PurePosixPath]],
     case_sensitive: bool,
+    packages: bool,
 ) -> dict[str, File]:
     files: dict[str, File] = {}
     paths: set[tuple[str, ...]] = set()
@@ -158,7 +162,8 @@ def _parse_files(
         id = _string(item.get("id"), "file id")
         if id in files:
             raise ValueError(f"duplicate file id: {id}")
-        path = _path(item.get("path"), f"file {id} path")
+        raw_path = item.get("path")
+        path = PurePosixPath(".") if packages and raw_path == "." else _path(raw_path, f"file {id} path")
         key = _key(path, case_sensitive)
         if key in paths:
             raise ValueError(f"duplicate file path: {path}")
@@ -179,7 +184,7 @@ def _parse_files(
             if feature_at(shared_home, features[root], case_sensitive) is not None:
                 raise ValueError(f"file {id} sharedHome must lie outside feature directories")
         files[id] = File(id, path, root, placement, shared_home)
-    if find_conflicts({id: file.path for id, file in files.items()}, case_sensitive):
+    if not packages and find_conflicts({id: file.path for id, file in files.items()}, case_sensitive):
         raise ValueError("input has a file occupying another file's directory")
     return files
 
@@ -214,5 +219,8 @@ def parse(data: Any) -> Graph:
     if type(case_sensitive) is not bool:
         raise ValueError("caseSensitive must be a boolean")
     roots, features = _parse_roots(graph.get("roots"), case_sensitive)
-    files = _parse_files(graph.get("files"), roots, features, case_sensitive)
-    return Graph(case_sensitive, roots, features, files, _parse_edges(graph.get("edges"), files))
+    packages = graph.get("unit") == "package"
+    if packages and graph.get("previewOnly") is not True:
+        raise ValueError("package graphs are preview only")
+    files = _parse_files(graph.get("files"), roots, features, case_sensitive, packages)
+    return Graph(case_sensitive, roots, features, files, _parse_edges(graph.get("edges"), files), packages)

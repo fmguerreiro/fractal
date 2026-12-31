@@ -34,12 +34,13 @@ def private_directory(consumer: PurePosixPath) -> PurePosixPath:
 
 
 def _feature_placement(
+    graph: Graph,
     file: File,
     users: list[PurePosixPath],
-    features: list[PurePosixPath],
-    case_sensitive: bool,
 ) -> tuple[PurePosixPath | None, str]:
-    owners = {feature_at(user.parent, features, case_sensitive) for user in users}
+    features = graph.features[file.root]
+    directories = users if graph.packages else [user.parent for user in users]
+    owners = {feature_at(directory, features, graph.case_sensitive) for directory in directories}
     if None in owners:
         return None, "consumer outside declared features"
     if len(owners) > 1:
@@ -48,11 +49,12 @@ def _feature_placement(
         if file.shared_home is None:
             return None, "no declared shared home"
         return file.shared_home, "shared across features"
-    if feature_at(file.path.parent, features, case_sensitive) not in owners:
+    home = file.path if graph.packages else file.path.parent
+    if feature_at(home, features, graph.case_sensitive) not in owners:
         return None, "file and consumers are not in the same feature"
     if len(users) == 1:
-        return private_directory(users[0]), "sole consumer in feature"
-    return _common_parent([user.parent for user in users], case_sensitive), "shared within feature"
+        return users[0] if graph.packages else private_directory(users[0]), "sole consumer in feature"
+    return _common_parent(directories, graph.case_sensitive), "shared within feature"
 
 
 def _cycles(files: dict[str, File], edges: list[Edge]) -> set[str]:
@@ -160,15 +162,19 @@ def _pin_reasons(graph: Graph, consumers: dict[str, set[str]]) -> dict[str, str]
 
 def _destination(graph: Graph, file: File, users: list[PurePosixPath]) -> tuple[PurePosixPath | None, str]:
     if file.root in graph.features:
-        directory, reason = _feature_placement(file, users, graph.features[file.root], graph.case_sensitive)
+        directory, reason = _feature_placement(graph, file, users)
         if directory is None:
             return None, reason
     elif file.placement == "private":
-        directory, reason = private_directory(users[0]), "sole consumer"
+        directory = users[0] if graph.packages else private_directory(users[0])
+        reason = "sole consumer"
     else:
-        directory = _common_parent([user.parent for user in users], graph.case_sensitive) / "shared"
+        directories = users if graph.packages else [user.parent for user in users]
+        directory = _common_parent(directories, graph.case_sensitive) / "shared"
         reason = "shared consumers"
     destination = directory / file.path.name
+    if graph.packages and within(directory, file.path, graph.case_sensitive):
+        return None, "destination inside package"
     if not within(destination, graph.roots[file.root], graph.case_sensitive):
         return None, "destination escapes root"
     return destination, reason
@@ -198,7 +204,7 @@ def plan(data: Any) -> dict[str, Any]:
             else:
                 destinations[id] = destination
                 move_reasons[id] = reason
-        collisions = {id for id in find_conflicts(destinations, graph.case_sensitive)
+        collisions = {id for id in find_conflicts(destinations, graph.case_sensitive, graph.packages)
                       if destinations[id] != files[id].path}
         if not collisions:
             break

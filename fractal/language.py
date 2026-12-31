@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
@@ -17,6 +17,25 @@ class ScanContext:
     snapshot: bool
     linked_files: list[str]
     args: argparse.Namespace
+    manifests: dict[tuple[Path, str], Path | None] = field(default_factory=dict)
+
+
+def manifest(context: ScanContext, file: str, name: str) -> Path | None:
+    """Find the nearest manifest without following links or leaving the checkout."""
+    directory = (context.root / file).parent
+    key = directory, name
+    if key not in context.manifests:
+        for parent in (directory, *directory.parents):
+            path = parent / name
+            if path.is_symlink():
+                raise ValueError(f"symbolic manifest not scanned: {path.relative_to(context.root)}")
+            if path.is_file():
+                context.manifests[key] = path
+                break
+            if parent == context.root:
+                context.manifests[key] = None
+                break
+    return context.manifests[key]
 
 
 @dataclass
@@ -25,6 +44,8 @@ class Discovery:
     edges: list[dict[str, Any]]
     diagnostics: list[dict[str, Any]]
     extra_report: Callable[[], dict[str, Any]] | None = None
+    fixed: set[str] = field(default_factory=set)
+    members: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass

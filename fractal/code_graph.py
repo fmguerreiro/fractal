@@ -50,15 +50,18 @@ def build(discovery: Discovery, policy: dict[str, Any], language: Language,
             raise ValueError(f"scan policy {name} must be an object")
         return value
 
-    references: dict[tuple[str, str], bool] = {}
+    roles = {file: language.classify(PurePosixPath(file))
+             for path in roots_by_file for file in discovery.members.get(path, (path,))}
+    references: dict[tuple[str, str], tuple[bool, bool]] = {}
     for edge in discovery.edges:
         pair = edge["from"], edge["to"]
-        references[pair] = references.get(pair, True) and edge["rewriteable"]
-    roles = {file: language.classify(PurePosixPath(file)) for file in roots_by_file}
+        rewriteable, owned = references.get(pair, (True, False))
+        role = roles[edge.get("source", edge["from"])]
+        references[pair] = (rewriteable and edge["rewriteable"],
+                            owned or (role.owns and edge.get("ownership", True)))
     edges = []
     owners: Counter[str] = Counter()
-    for (source, target), rewriteable in sorted(references.items()):
-        ownership = roles[source].owns
+    for (source, target), (rewriteable, ownership) in sorted(references.items()):
         edges.append({"from": source, "to": target, "kind": "import", "resolved": True,
                       "rewriteable": rewriteable, "ownership": ownership})
         if ownership:
@@ -80,17 +83,24 @@ def build(discovery: Discovery, policy: dict[str, Any], language: Language,
         raise ValueError("unknown shared-home files: " + ", ".join(sorted(missing)))
     files = []
     for file, root in sorted(roots_by_file.items()):
-        eligible = roles[file].eligible
-        opted_in = (file in shared_homes or any(within(file, p) for p in movable)
-                    or any(within(file, p) for p in roots[root].get("features", [])))
-        entry = {"id": file, "path": file, "root": root, "placement": "fixed"}
-        if eligible and opted_in and not any(within(file, p) for p in fixed):
+        members = discovery.members.get(file, (file,))
+        eligible = file not in discovery.fixed and all(roles[path].eligible for path in members)
+        opted_in = (file in shared_homes or any(within(file, p) for p in roots[root].get("features", []))
+                    or all(any(within(path, p) for p in movable) for path in members))
+        entry: dict[str, Any] = {"id": file, "path": file, "root": root, "placement": "fixed"}
+        if discovery.members:
+            entry["members"] = members
+        if eligible and opted_in and not any(within(path, p) for path in members for p in fixed):
             entry["placement"] = "shareable" if owners[file] > 1 or file in shared_homes else "private"
             if file in shared_homes:
                 entry["sharedHome"] = shared_homes[file]
         elif file in shared_homes:
             raise ValueError(f"shared-home file is fixed: {file}")
         files.append(entry)
-    graph = {"schemaVersion": 1, "caseSensitive": sys.platform not in {"darwin", "win32"},
-             "previewOnly": True, "roots": list(roots.values()), "files": files, "edges": edges}
+    graph: dict[str, Any] = {
+        "schemaVersion": 1, "caseSensitive": sys.platform not in {"darwin", "win32"},
+        "previewOnly": True, "roots": list(roots.values()), "files": files, "edges": edges,
+    }
+    if discovery.members:
+        graph["unit"] = "package"
     return graph, inference

@@ -17,9 +17,25 @@ TypeScript and JavaScript scans need the [compiler install](../README.md#install
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
-Ruby scans require the [optional Ruby parser](../README.md#install). They resolve `require_relative "helper"` and `Kernel.require_relative('../helper.rb')` inside the scan directory. Parentheses and the `.rb` extension are optional. Paths must be single- or double-quoted, without interpolation or escapes. Fractal does not resolve general `require` calls or Rails autoloading.
+Code scans index references in tests as well as production files, but tests are observers: their references do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag unsupported or unresolved references; the scan does not verify third-party packages or detect every framework convention. Scan output is for preview; applying Python or TypeScript moves requires a separately checked graph.
 
-Code scans index references in tests as well as production files, but tests do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag imports that look local but do not resolve to a scanned file, and dynamic imports the scanner cannot resolve. The scan does not verify third-party packages or detect every framework convention. Scan output is for preview; applying Python or TypeScript moves requires a separately checked graph. Ruby moves cannot be applied.
+### Language adapters
+
+Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua scans require their [optional parser extras](../README.md#install). They support policies and staged commit reviews, but cannot apply moves.
+
+| Adapter | Resolved references and limits |
+| --- | --- |
+| Ruby | Literal `require_relative` calls, including `Kernel.require_relative`, resolve within the scan directory; interpolation and escapes are unsupported. When `config/application.rb` declares a subclass of `Rails::Application`, constant references resolve to conventional `app/` paths, including `concerns`. Custom autoload paths and inflections are not modeled; general `require` calls are not resolved. |
+| PHP | Class imports resolve through Composer PSR-4 `autoload` and `autoload-dev` mappings. Literal includes and requires resolve relative to the checkout or the source file's directory; `__DIR__` concatenations resolve relative to the source file. Ambiguous, dynamic or unresolved includes are reported. |
+| Go | Imports resolve to scanned directories within the same `go.mod` module. Scan one module at a time; external modules are not resolved. |
+| Java | Imports resolve against declared packages and types in scanned files, not build configuration or external dependencies. |
+| Kotlin | Imports resolve against declared packages and top-level declarations in scanned files, not build configuration or external dependencies. |
+| C# (`csharp`) | `using` directives resolve against declared namespaces and types in scanned files. Only names written in a file are considered; global using directives are not propagated to other files. |
+| Rust | Explicit module declarations and local `use` paths resolve within conventional crate entry points; dynamic or unsupported module paths are not inferred. |
+| Dart | Literal relative and same-package `package:` imports and exports resolve to scanned files. Part relationships constrain moves; conditional and external package URIs are not resolved as ordinary imports. |
+| Lua | Literal `require` names resolve under the scan directory to a `.lua` file or `init.lua`. Dynamic, shadowed, ambiguous and unresolved calls are reported. |
+
+Go, Java, Kotlin and C# use `unit:package` graphs. A package ID is its directory path, and `members` lists its scanned files; nested package directories are separate groups. A package can move only when all members are eligible and the policy opts in the package: `movable` must cover every member, while a feature or `sharedHomes` can select the package directory. There is no partial package selection. Go tests co-located with production files can move with their package, but their references do not own dependencies.
 
 ### Infer feature boundaries
 
@@ -56,7 +72,7 @@ Treat the report as a shortlist. Fractal follows source imports; a value import 
 
 ### Preview moves with a policy
 
-Python, TypeScript and Ruby scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
+Code scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
 
 ```json
 {
@@ -66,7 +82,7 @@ Python, TypeScript and Ruby scans propose no moves by default. Pass `--policy pa
 }
 ```
 
-`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, and Python package initializers remain fixed.
+`features` maps a scanned source root to its feature directories. Those directories are eligible for moves; `fixed` excludes entry points, public files, or any paths you want to keep. `sharedHomes` opts individual files into moving to a named directory when several features use them. To opt files or directories in without declaring features, add a `movable` array. Tests, declarations, and Python package initializers remain fixed, except that co-located Go tests can move with their package.
 
 ### Review a proposed commit
 
@@ -85,8 +101,8 @@ By default Fractal checks what is staged. `--base HEAD` checks every
 uncommitted change instead, including untracked files that Git does not
 ignore. `--base origin/main` also covers the commits already on the branch.
 
-Fractal reports moves for changed source files. TypeScript and JavaScript use Next.js feature
-inference unless you supply `--policy`. Python and Ruby require a policy;
+Fractal reports moves for changed source files, or for a package when any member changed. TypeScript and JavaScript use Next.js feature
+inference unless you supply `--policy`. Python, Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua require a policy;
 Python also accepts `--source-root`.
 Terraform reports groups involving changed files and possible shared-module
 extraction involving changed modules. It does not run Terraform or touch state.
@@ -127,7 +143,7 @@ To apply checked moves, run from the project root with a graph file inside that 
 fractal path/to/graph.json --apply
 ```
 
-Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. Ruby is preview-only, even when a reference is rewriteable. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
+Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua are preview-only, even when a reference is rewriteable. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
 
 New Python folders have no `__init__.py`. If you build with setuptools' `find_packages`, switch to `find_namespace_packages` or add the file yourself; otherwise the built package leaves out the moved files.
 
