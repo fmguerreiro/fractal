@@ -7,9 +7,8 @@ from pathlib import Path, PurePosixPath
 
 from fractal import commit_advice, scan
 from fractal.placement import plan
-from fractal.python.apply import apply as apply_python
+from fractal.registry import for_extension
 from fractal.terraform.run import run as run_terraform
-from fractal.typescript.apply import apply as apply_typescript
 
 
 def main() -> int:
@@ -57,10 +56,9 @@ def _place(args: argparse.Namespace) -> dict:
     if isinstance(data, dict) and data.get("previewOnly"):
         raise ValueError("scanned graphs are preview only; supply a checked graph to apply moves")
     extensions = {PurePosixPath(entry["path"]).suffix for entry in data["files"]}
-    if extensions == {".py"}:
-        apply = apply_python
-    elif extensions <= {".ts", ".tsx"} and extensions:
-        apply = apply_typescript
-    else:
-        raise ValueError("--apply requires exclusively Python or TypeScript files")
-    return apply(data, Path.cwd(), Path(args.graph))
+    language = for_extension(next(iter(extensions))) if extensions else None
+    if (language is None or language.apply is None
+            or any(for_extension(extension) is not language or extension not in language.apply_extensions
+                   for extension in extensions)):
+        raise ValueError("--apply requires a nonempty graph with one rewriter that supports every file")
+    return language.apply(data, Path.cwd(), Path(args.graph))

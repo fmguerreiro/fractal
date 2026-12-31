@@ -12,11 +12,12 @@ from typing import BinaryIO
 
 from fractal import scan
 from fractal.code_graph import policy_path, within
-from fractal.inventory import SOURCE_SUFFIXES
+from fractal.registry import LANGUAGES
 from fractal.terraform.scan import CONFIG_SUFFIXES, MOCK_SUFFIXES, TEST_SUFFIXES
 
 _TERRAFORM_TESTS = (*TEST_SUFFIXES, *MOCK_SUFFIXES)
-_SUFFIXES = {**SOURCE_SUFFIXES, "terraform": (*CONFIG_SUFFIXES, *_TERRAFORM_TESTS)}
+_SUFFIXES = {**{name: language.extensions for name, language in LANGUAGES.items()},
+             "terraform": (*CONFIG_SUFFIXES, *_TERRAFORM_TESTS)}
 _GIT = ("git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false")
 _USE_BASE = "use --base HEAD to check every uncommitted change, untracked files included"
 _LISTED_PROBLEMS = 5
@@ -175,12 +176,12 @@ def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: s
     options = [args.language, directory]
     if args.policy is not None:
         options.extend(("--policy", policy_path(args.policy)))
-    elif args.language == "typescript":
-        options.append("--infer-features")
     elif args.language == "terraform":
         options.append("--recommend")
+    elif LANGUAGES[args.language].infer is not None:
+        options.append("--infer-features")
     else:
-        raise ValueError("Python commit advice requires --policy")
+        raise ValueError(f"{args.language.capitalize()} commit advice requires --policy")
     for root in args.source_root:
         options.extend(("--source-root", policy_path(root)))
     report = scan.report(snapshot, scan.parse_args(options), snapshot=True)
@@ -202,7 +203,7 @@ def main(argv: list[str]) -> int:
                                      description="Advise on layout in a proposed Git commit without changing its files.")
     parser.add_argument("language", choices=_SUFFIXES)
     parser.add_argument("directory", nargs="?", default=".", help="Checkout-relative source directory")
-    parser.add_argument("--policy", help="Checkout-relative policy in the proposed commit; required for Python")
+    parser.add_argument("--policy", help="Checkout-relative policy in the proposed commit; required for languages without inference")
     parser.add_argument("--source-root", action="append", default=[], help="Python import root in the proposed commit")
     candidate = parser.add_mutually_exclusive_group()
     candidate.add_argument("--base", metavar="REV", help="Check the worktree, untracked files included, against the "

@@ -7,6 +7,7 @@ Run from the project checkout root. No graph file or placement policy is needed 
 ```sh
 fractal scan typescript web
 fractal scan python backend
+fractal scan ruby backend
 fractal scan terraform infra
 ```
 
@@ -16,7 +17,9 @@ TypeScript and JavaScript scans need the [compiler install](../README.md#install
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
-Code scans index references in tests as well as production files, but tests do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag imports that look local but do not resolve to a scanned file, and dynamic imports the scanner cannot resolve. The scan does not verify third-party packages or detect every framework convention. Scan output is for preview; `--apply` requires a separately checked graph.
+Ruby scans require the [optional Ruby parser](../README.md#install). They resolve `require_relative "helper"` and `Kernel.require_relative('../helper.rb')` inside the scan directory. Parentheses and the `.rb` extension are optional. Paths must be single- or double-quoted, without interpolation or escapes. Fractal does not resolve general `require` calls or Rails autoloading.
+
+Code scans index references in tests as well as production files, but tests do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag imports that look local but do not resolve to a scanned file, and dynamic imports the scanner cannot resolve. The scan does not verify third-party packages or detect every framework convention. Scan output is for preview; applying Python or TypeScript moves requires a separately checked graph. Ruby moves cannot be applied.
 
 ### Infer feature boundaries
 
@@ -53,7 +56,7 @@ Treat the report as a shortlist. Fractal follows source imports; a value import 
 
 ### Preview moves with a policy
 
-Python and TypeScript scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
+Python, TypeScript and Ruby scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
 
 ```json
 {
@@ -73,6 +76,7 @@ that includes the relevant imports or Terraform modules.
 ```sh
 fractal check-commit typescript web
 fractal check-commit python backend --policy layout.json
+fractal check-commit ruby backend --policy layout.json
 fractal check-commit terraform infra
 fractal check-commit terraform infra --base HEAD
 ```
@@ -82,8 +86,8 @@ uncommitted change instead, including untracked files that Git does not
 ignore. `--base origin/main` also covers the commits already on the branch.
 
 Fractal reports moves for changed source files. TypeScript and JavaScript use Next.js feature
-inference unless you supply `--policy`. Python requires a policy and accepts
-`--source-root`.
+inference unless you supply `--policy`. Python and Ruby require a policy;
+Python also accepts `--source-root`.
 Terraform reports groups involving changed files and possible shared-module
 extraction involving changed modules. It does not run Terraform or touch state.
 
@@ -123,7 +127,7 @@ To apply checked moves, run from the project root with a graph file inside that 
 fractal path/to/graph.json --apply
 ```
 
-Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
+Application currently supports projects whose graph indexes **every Python file** under its source roots, or **every TypeScript/TSX file** under one source root with `tsconfig.json`. The TypeScript source root cannot contain JavaScript files. Python and TypeScript files cannot be mixed in one apply run. Ruby is preview-only, even when a reference is rewriteable. The apply step checks that indexed imports match the source, rewrites supported references, moves files, and updates the graph; it rejects unsupported references before writing. Review the plan and run your project's tests after applying: dynamic imports and implicit framework conventions need explicit scrutiny.
 
 New Python folders have no `__init__.py`. If you build with setuptools' `find_packages`, switch to `find_namespace_packages` or add the file yourself; otherwise the built package leaves out the moved files.
 
@@ -143,6 +147,14 @@ The scan lists modules and local calls, including test calls. `--allow-move` mar
 Deployment roots, shared modules, and paths found in documentation or scripts stay put. Fractal refuses moves when it cannot verify paths, including dynamic file reads or indirect asset references that could change. It never runs Terraform, accesses a backend, or migrates state. Review the source diff, rerun `terraform init` for affected roots, then validate and inspect a Terraform plan before deploying.
 
 `--recommend` adds read-only resource grouping evidence and reviews connected components across sibling environment roots. Extraction suggestions require human review: candidate inputs, outputs, provider wiring, state addresses, instance keys, and lifecycle behavior are not verified. Incomplete or unsupported roots are reported instead of being recommended. The report contains names and locations, not configuration values; no Terraform commands run.
+
+## Add a file language
+
+Define `LANGUAGE` in `fractal/<language>/adapter.py` and register it in `fractal/registry.py`. The [Ruby adapter](../fractal/ruby/adapter.py) shows how to return source roots, references and diagnostics from the scan inventory. Keep optional parsers lazy so other languages work without them.
+
+Files stay fixed until `classify` marks them eligible and a policy selects them. A `rewriteable` edge permits a preview, not a write. Only declare `apply` and `apply_extensions` if the rewriter validates the checked graph against the source before writing.
+
+Add a fixture to [the shared contract tests](../tests/test_languages.py). Test unresolved and unsupported references, scan directory limits and staged commit advice for the new language.
 
 ## Run the checks
 

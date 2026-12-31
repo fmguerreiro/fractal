@@ -8,10 +8,6 @@ from pathlib import Path
 EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", ".next", ".turbo", ".worktrees",
              "__pycache__", "build", "dist", "coverage", ".mypy_cache", ".ruff_cache",
              ".pytest_cache", ".terraform", ".direnv", ".hypothesis"}
-SOURCE_SUFFIXES = {
-    "typescript": (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"),
-    "python": (".py", ".pyi"),
-}
 
 
 def _linked_target(root: Path, path: Path) -> Path | None:

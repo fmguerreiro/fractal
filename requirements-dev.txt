@@ -6,3 +6,5 @@ pathspec==1.1.1
 pluggy==1.7.0
 sortedcontainers==2.4.0
 trove-classifiers==2026.9.21.13
+tree-sitter==0.25.2
+tree-sitter-ruby==0.23.1

@@ -11,6 +11,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 
+[project.optional-dependencies]
+ruby = ["tree-sitter==0.25.2", "tree-sitter-ruby==0.23.1"]
+
 [project.urls]
 Repository = "https://github.com/fmguerreiro/fractal"
 

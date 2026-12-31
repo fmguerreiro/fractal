@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -95,6 +96,19 @@ class CommitAdviceTests(unittest.TestCase):
         self.put(form, "export const form = () => <form />;")
         self.git("add", "--", "web")
         self.assertIn(f"{form} -> web/components/account/screen/form.jsx", self.check("typescript", "web"))
+
+    @unittest.skipUnless(importlib.util.find_spec("tree_sitter") and importlib.util.find_spec("tree_sitter_ruby"),
+                         "Ruby scans require the optional Ruby dependencies")
+    def test_ruby_uses_staged_policy_and_imports(self):
+        self.put("app/screen.rb", "require_relative 'form'\n")
+        self.put("app/form.rb", "FORM = 1\n")
+        self.baseline()
+        self.put("layout.json", '{"movable": ["app/form.rb"]}')
+        self.put("app/form.rb", "FORM = 2\n")
+        self.git("add", "--", "layout.json", "app/form.rb")
+        self.put("layout.json", "not JSON")
+        self.put("app/screen.rb", "")
+        self.assertIn("app/form.rb -> app/screen/form.rb", self.check("ruby", "app", "--policy", "layout.json"))
 
     def test_python_uses_staged_policy_and_imports(self):
         self.put("app/__init__.py", "")

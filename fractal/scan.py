@@ -6,21 +6,20 @@ import sys
 from pathlib import Path
 
 from fractal import code_graph
-from fractal.inventory import SOURCE_SUFFIXES, list_sources
+from fractal.inventory import list_sources
+from fractal.language import ScanContext
 from fractal.placement import plan
-from fractal.python.scan import discover as discover_python
+from fractal.registry import LANGUAGES
 from fractal.terraform.run import run as run_terraform
-from fractal.typescript.export_splits import suggest
-from fractal.typescript.scan import discover as discover_typescript
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="fractal scan", description="Discover dependencies and preview moves without writing project files.")
-    parser.add_argument("language", choices=("typescript", "python", "terraform"))
+    parser.add_argument("language", choices=(*LANGUAGES, "terraform"))
     parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
     parser.add_argument("--source-root", action="append", default=[], metavar="PATH",
                         help="Python import root relative to the checkout; repeat to override discovery")
-    parser.add_argument("--policy", type=Path, help="Optional JSON placement policy for Python or TypeScript")
+    parser.add_argument("--policy", type=Path, help="Optional JSON placement policy for code scans")
     parser.add_argument("--infer-features", action="store_true",
                         help="Preview feature boundaries from TypeScript Next.js App Router imports")
     parser.add_argument("--bundle-analysis", type=Path, metavar="JSONL",
@@ -35,7 +34,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def _check_options(args: argparse.Namespace) -> None:
-    if args.infer_features and (args.language != "typescript" or args.policy is not None):
+    if args.infer_features and (args.language not in LANGUAGES or LANGUAGES[args.language].infer is None
+                                or args.policy is not None):
         raise ValueError("--infer-features requires a TypeScript scan without --policy")
     if args.recommend and args.language != "terraform":
         raise ValueError("--recommend requires Terraform")
@@ -64,27 +64,20 @@ def _scan_terraform(root: Path, directory: Path, args: argparse.Namespace) -> di
 def _scan_code(root: Path, directory: Path, args: argparse.Namespace, snapshot: bool) -> dict:
     if args.allow_move or (args.source_root and args.language != "python"):
         raise ValueError("--allow-move requires Terraform; --source-root requires Python")
-    bundle = args.bundle_analysis
+    language = LANGUAGES[args.language]
     files, diagnostics, linked_files = list_sources(
-        root, directory, SOURCE_SUFFIXES[args.language], follow_links=bundle is not None)
+        root, directory, language.extensions, follow_links=args.bundle_analysis is not None)
     if not files:
         raise ValueError(f"no {args.language} source files under {directory.relative_to(root)}")
-    if args.language == "python":
-        roots_by_file, edges, issues = discover_python(root, directory, files, args.source_root)
-    else:
-        scanned = discover_typescript(root, directory, files, snapshot=snapshot,
-                                      collect_symbols=bundle is not None, linked_files=linked_files)
-        edges, issues = scanned["edges"], scanned["diagnostics"]
-        roots_by_file = dict.fromkeys(files, directory.relative_to(root).as_posix())
+    discovery = language.discover(ScanContext(root, directory, files, snapshot, linked_files, args))
     policy = code_graph.load_policy(root / args.policy if args.policy is not None else None)
-    graph, inference = code_graph.build(roots_by_file, edges, policy, args.infer_features)
-    report = {"graph": graph, "preview": plan(graph), "diagnostics": _sort_diagnostics(diagnostics + issues)}
+    graph, inference = code_graph.build(discovery, policy, language, args.infer_features)
+    report = {"graph": graph, "preview": plan(graph),
+              "diagnostics": _sort_diagnostics(diagnostics + discovery.diagnostics)}
     if inference is not None:
         report["inference"] = inference
-    if bundle is not None:
-        minimum = args.min_split_bytes if args.min_split_bytes is not None else 1024
-        report["exportSplits"] = suggest(directory.relative_to(root), set(files).union(linked_files),
-                                         scanned["symbols"], bundle, minimum)
+    if discovery.extra_report is not None:
+        report.update(discovery.extra_report())
     return report
 
 

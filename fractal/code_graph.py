@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fractal.typescript.feature_inference import infer
-
-_NON_OWNER_DIRS = {"test", "tests", "__tests__", "stories", ".storybook", "e2e", "scripts"}
-_TEST_NAMES = re.compile(r"(?:^test_|_test\.py$|^conftest\.py$|\.(?:test|spec|stories)\.)")
+from fractal.language import Discovery, Language
 
 
 def within(path: str, prefix: str) -> bool:
@@ -44,13 +40,10 @@ def load_policy(path: Path | None) -> dict:
     return value
 
 
-def _owns(file: str) -> bool:
-    parts = PurePosixPath(file).parts
-    return not (_NON_OWNER_DIRS.intersection(parts[:-1]) or _TEST_NAMES.search(parts[-1]))
+def build(discovery: Discovery, policy: dict[str, Any], language: Language,
+          infer_features: bool) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    roots_by_file = discovery.roots_by_file
 
-
-def build(roots_by_file: dict[str, str], raw_edges: list[dict], policy: dict,
-          infer_features: bool) -> tuple[dict, dict | None]:
     def mapping(name: str) -> dict:
         value = policy.get(name, {})
         if not isinstance(value, dict):
@@ -58,21 +51,24 @@ def build(roots_by_file: dict[str, str], raw_edges: list[dict], policy: dict,
         return value
 
     references: dict[tuple[str, str], bool] = {}
-    for edge in raw_edges:
+    for edge in discovery.edges:
         pair = edge["from"], edge["to"]
         references[pair] = references.get(pair, True) and edge["rewriteable"]
+    roles = {file: language.classify(PurePosixPath(file)) for file in roots_by_file}
     edges = []
     owners: Counter[str] = Counter()
     for (source, target), rewriteable in sorted(references.items()):
-        ownership = _owns(source)
+        ownership = roles[source].owns
         edges.append({"from": source, "to": target, "kind": "import", "resolved": True,
                       "rewriteable": rewriteable, "ownership": ownership})
         if ownership:
             owners[target] += 1
     inference = None
-    if infer_features:
-        policy, inference = infer(next(iter(roots_by_file.values())), edges)
-    roots = {path: {"id": path, "path": path} for path in sorted(set(roots_by_file.values()))}
+    if infer_features and language.infer is not None:
+        policy, inference = language.infer(next(iter(roots_by_file.values())), edges)
+    roots: dict[str, dict[str, Any]] = {
+        path: {"id": path, "path": path} for path in sorted(set(roots_by_file.values()))
+    }
     for path, features in mapping("features").items():
         if path not in roots:
             raise ValueError(f"unknown scan policy root: {path}")
@@ -84,9 +80,7 @@ def build(roots_by_file: dict[str, str], raw_edges: list[dict], policy: dict,
         raise ValueError("unknown shared-home files: " + ", ".join(sorted(missing)))
     files = []
     for file, root in sorted(roots_by_file.items()):
-        path = PurePosixPath(file)
-        eligible = (path.suffix in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"} and not file.endswith(".d.ts")
-                    and path.name not in {"__init__.py", "__main__.py"} and _owns(file))
+        eligible = roles[file].eligible
         opted_in = (file in shared_homes or any(within(file, p) for p in movable)
                     or any(within(file, p) for p in roots[root].get("features", [])))
         entry = {"id": file, "path": file, "root": root, "placement": "fixed"}

@@ -7,7 +7,7 @@ Fractal reads your imports and shows where each file should live: beside the cod
 - **Imports move with the files.** Applying a checked plan rewrites supported Python and TypeScript imports, or Terraform module paths. Fractal refuses references it can't rewrite safely.
 - **Catch misplaced files before you commit.** `check-commit` reviews your changes without touching them.
 
-It scans TypeScript, JavaScript, Python and Terraform.
+It scans TypeScript, JavaScript, Python, Ruby and Terraform.
 
 ## Install
 
@@ -15,6 +15,12 @@ With Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) (or use `pipx ins
 
 ```sh
 uv tool install git+https://github.com/fmguerreiro/fractal
+```
+
+For Ruby scans, install Fractal with the optional parser:
+
+```sh
+uv tool install 'fractal-planner[ruby] @ git+https://github.com/fmguerreiro/fractal'
 ```
 
 - **TypeScript and JavaScript scans** need Node.js and Fractal's own copy of the compiler: `npm install --prefix ~/.cache/fractal --ignore-scripts typescript@6.0.3`
@@ -53,6 +59,9 @@ fractal scan typescript web --infer-features
 # Python, or other TypeScript and JavaScript: choose what can move
 fractal scan python backend --policy layout.json
 
+# Ruby: preview moves using a policy
+fractal scan ruby backend --policy layout.json
+
 # Terraform: preview moving a module you know is private
 fractal scan terraform infra --allow-move infra/modules/helper
 
@@ -64,7 +73,7 @@ An import doesn't prove who owns a file, so you decide what can move. Without `-
 
 In Python, files used only by `login.py` go in `_login/`, because a `login/` folder would share its import name.
 
-Scan output is preview only. To make the moves, supply a [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript, or use [`--apply` for Terraform](docs/reference.md#terraform). Review the diff and run your tests afterwards.
+Scan output is preview only. [Ruby scans](docs/reference.md#plan-your-own-project) support `require_relative` and policy-based commit reviews, but not `--apply`. To move files, supply a [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript, or use [`--apply` for Terraform](docs/reference.md#terraform). Review the diff and run your tests afterwards.
 
 ## More
 

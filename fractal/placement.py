@@ -26,14 +26,11 @@ def _common_parent(paths: list[PurePosixPath], case_sensitive: bool) -> PurePosi
 
 
 def private_directory(consumer: PurePosixPath) -> PurePosixPath:
-    stem = consumer.name.rsplit(".", 1)[0]
-    if stem in ("__init__", "__main__"):
-        return consumer.parent
-    name = stem[:1].lower() + stem[1:]
-    if consumer.suffix == ".py" and name == stem and stem.isidentifier():
-        # login.py and login/ would share an import name.
-        name = f"_{name}"
-    return consumer.parent / name
+    from fractal.language import default_private_directory
+    from fractal.registry import for_extension
+
+    language = for_extension(consumer.suffix)
+    return (language.private_directory if language else default_private_directory)(consumer)
 
 
 def _feature_placement(
