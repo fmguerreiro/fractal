@@ -1,0 +1,63 @@
+name: Fractal commit advice
+description: Review a pull request's file layout without modifying the checkout
+inputs:
+  extras:
+    description: Comma-separated Fractal parser extras, such as ruby,go
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install Fractal from this action
+      shell: bash
+      env:
+        FRACTAL_EXTRAS: ${{ inputs.extras }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$FRACTAL_EXTRAS" =~ ^([a-z0-9]+(,[a-z0-9]+)*)?$ ]]; then
+          echo 'Extras must be comma-separated lowercase names.' >&2
+          exit 1
+        fi
+        package="$GITHUB_ACTION_PATH"
+        if [[ -n "$FRACTAL_EXTRAS" ]]; then
+          package="$package[$FRACTAL_EXTRAS]"
+        fi
+        cd "$RUNNER_TEMP"
+        python -I -m pip install -- "$package"
+    - name: Check pull request head
+      shell: bash
+      env:
+        FRACTAL_EVENT: ${{ github.event_name }}
+        FRACTAL_BASE: ${{ github.event.pull_request.base.sha }}
+        FRACTAL_HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -euo pipefail
+        if [[ "$FRACTAL_EVENT" != pull_request || ! "$FRACTAL_BASE" =~ ^[0-9a-f]{40}$ || ! "$FRACTAL_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+          echo 'This action requires a pull_request event with base and head commits.' >&2
+          exit 1
+        fi
+        if [[ "$(git rev-parse HEAD)" != "$FRACTAL_HEAD" ]]; then
+          echo 'Check out the pull request head commit before running this action.' >&2
+          exit 1
+        fi
+        changes="$(git status --porcelain --untracked-files=all)"
+        if [[ -n "$changes" ]]; then
+          echo 'The checkout must be clean so the check covers only the pull request head.' >&2
+          exit 1
+        fi
+        report="$(mktemp "$RUNNER_TEMP/fractal-advice.XXXXXX")"
+        trap 'rm -f "$report"' EXIT
+        status=0
+        fractal check-commit --base "$FRACTAL_BASE" >"$report" 2>&1 || status=$?
+        FRACTAL_REPORT="$report" python -I -c '
+        import html, os
+        # Each byte can expand to six bytes after HTML escaping.
+        with open(os.environ["FRACTAL_REPORT"], "rb") as report:
+            data = report.read(170001)
+        text = data[:170000].decode("utf-8", errors="replace")
+        if len(data) > 170000:
+            text += "\n[Output truncated.]\n"
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write("## Fractal commit advice\n\n<pre>" + html.escape(text) + "</pre>\n")
+        '
+        exit "$status"

@@ -127,6 +127,19 @@ class CommitAdviceTests(unittest.TestCase):
         self.put("app/screen.rb", "")
         self.assertIn("app/form.rb -> app/screen/form.rb", self.check("ruby", "app", "--policy", "layout.json"))
 
+    def test_python_without_policy_uses_selected_snapshot(self):
+        self.put("app/__init__.py", "")
+        self.put("app/screen.py", "from .form import form\n")
+        self.put("app/form.py", "form = 1\n")
+        self.baseline()
+        self.put("app/form.py", "form = 2\n")
+        self.git("add", "--", "app/form.py")
+        self.put("app/screen.py", "")
+        suggestion = "app/form.py -> app/_screen/form.py"
+        self.assertIn(suggestion, self.check("python", "app", "--source-root", "."))
+        self.assertIn(suggestion, self.check("auto", "app", "--source-root", "."))
+        self.assertNotIn(suggestion, self.check("python", "app", "--source-root", ".", "--base", "HEAD"))
+
     def test_python_uses_staged_policy_and_imports(self):
         self.put("app/__init__.py", "")
         self.put("app/screen.py", "from .support.form import form\n")
@@ -221,7 +234,9 @@ class CommitAdviceTests(unittest.TestCase):
         self.assertNotIn("ruby:", advice)
         self.assertIn("python:", self.check("auto", "app", "--policy", "layout.json", "--source-root", "."))
 
-    def test_auto_notifies_missing_policy_and_ignores_excluded_files(self):
+    @unittest.skipUnless(importlib.util.find_spec("tree_sitter") and importlib.util.find_spec("tree_sitter_ruby"),
+                         "Ruby scans require optional Ruby dependencies")
+    def test_auto_without_policy_ignores_excluded_files(self):
         self.put("app/main.py", "value = 1\n")
         self.put("app/file.rb", "VALUE = 1\n")
         self.put("app/node_modules/ignored.py", "value = 1\n")
@@ -230,9 +245,10 @@ class CommitAdviceTests(unittest.TestCase):
         self.put("app/file.rb", "VALUE = 2\n")
         self.put("app/node_modules/ignored.py", "value = 2\n")
         self.git("add", "-f", "--", "app")
-        advice = self.check(exit_code=1)
-        self.assertIn("python commit advice requires --policy", advice)
-        self.assertIn("ruby commit advice requires --policy", advice)
+        advice = self.check()
+        self.assertIn("python:", advice)
+        self.assertIn("ruby:", advice)
+        self.assertEqual(advice.count("no suggestions for"), 2)
         self.assertNotIn("ignored.py", advice)
         self.assertIn("nothing to check", self.check("app/node_modules"))
 
@@ -241,12 +257,12 @@ class CommitAdviceTests(unittest.TestCase):
         self.put("app/two.py", "value = 2\n")
         self.baseline()
         self.git("rm", "--", "app/one.py")
-        advice = self.check("auto", "app", exit_code=1)
-        self.assertIn("python commit advice requires --policy", advice)
+        advice = self.check("auto", "app")
+        self.assertIn("python:", advice)
+        self.assertIn("no suggestions", advice)
         self.git("reset", "--quiet", "HEAD", "--", "app/one.py")
         self.assertIn("nothing to check", self.check("auto", "app"))
-        self.assertIn("python commit advice requires --policy",
-                      self.check("auto", "app", "--base", "HEAD", exit_code=1))
+        self.assertIn("no suggestions", self.check("auto", "app", "--base", "HEAD"))
 
     @unittest.skipUnless(shutil.which("node"), "TypeScript advice requires Node.js")
     def test_auto_patch_uses_selected_snapshot_and_infers_typescript(self):
@@ -264,7 +280,7 @@ class CommitAdviceTests(unittest.TestCase):
         self.assertIn("typescript:", advice)
         self.assertIn(f"{FORM} -> web/components/account/screen/form.tsx", advice)
         self.assertNotIn("python:", advice)
-        self.assertIn("python commit advice requires --policy", self.check(exit_code=1))
+        self.assertIn("python:", self.check())
 
     @unittest.skipUnless(shutil.which("go"), "Terraform advice requires Go")
     def test_auto_terraform_runs_with_code_policy_and_source_root(self):
@@ -286,7 +302,8 @@ class CommitAdviceTests(unittest.TestCase):
         self.put("app/main.py", "value = 1\n")
         self.git("add", "--", "web", "app")
         advice = self.check(exit_code=1)
-        self.assertIn("python commit advice requires --policy", advice)
+        self.assertIn("python:", advice)
+        self.assertIn("no suggestions", advice)
         self.assertIn("typescript:", advice)
         self.assertIn("check did not run", advice)
         self.assertIn("missing.json", advice)
@@ -298,8 +315,8 @@ class CommitAdviceTests(unittest.TestCase):
         self.baseline()
         self.put("app/helper.ts", "export const value = 2;")
         self.git("add", "--", "app/helper.ts")
-        advice = self.check(exit_code=1)
-        self.assertIn("vue commit advice requires --policy", advice)
+        advice = self.check()
+        self.assertIn("vue:", advice)
         self.assertIn("typescript:", advice)
 
     def test_auto_missing_dependency_does_not_stop_other_scanners(self):
@@ -307,8 +324,7 @@ class CommitAdviceTests(unittest.TestCase):
 
         self.put("app/main.py", "value = 1\n")
         self.put("app/main.ts", "export const value = 1;\n")
-        self.put("layout.json", "{}")
-        args = argparse.Namespace(policy="layout.json", source_root=[], automatic=True,
+        args = argparse.Namespace(policy=None, source_root=[], automatic=True,
                                   language="auto", base=None, patch=False)
         output = io.StringIO()
         with (patch.object(commit_advice.detect, "missing",
@@ -358,6 +374,7 @@ class CommitAdviceTests(unittest.TestCase):
         advice = self.check("auto", "--policy", "layout.json")
         self.assertEqual(advice.count("no suggestions for"), 1)
 
+    @unittest.skipUnless(shutil.which("node"), "Component scans require Node.js")
     def test_auto_shared_scanner_is_reported_once(self):
         self.put("app/first.vue", "<template><div /></template>\n")
         self.put("app/second.svelte", "<div />\n")
@@ -365,9 +382,9 @@ class CommitAdviceTests(unittest.TestCase):
         self.put("app/first.vue", "<template><span /></template>\n")
         self.put("app/second.svelte", "<span />\n")
         self.git("add", "--", "app")
-        advice = self.check(exit_code=1)
+        advice = self.check()
         self.assertIn("svelte, vue:", advice)
-        self.assertEqual(advice.count("requires --policy"), 1)
+        self.assertEqual(advice.count("no suggestions for"), 1)
 
     def test_unusable_patches_fail_and_name_the_fix(self):
         self.put("infra/main.tf", "one\n")

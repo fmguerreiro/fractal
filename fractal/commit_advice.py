@@ -186,8 +186,6 @@ def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: s
         options.append("--recommend")
     elif LANGUAGES[args.language].infer is not None:
         options.append("--infer-features")
-    else:
-        raise ValueError(f"{args.language.capitalize()} commit advice requires --policy")
     for root in args.source_root:
         options.extend(("--source-root", policy_path(root)))
     parsed = scan.parse_args(options)
@@ -239,10 +237,6 @@ def _auto_advice(args: argparse.Namespace, directory: str, snapshot: Path, previ
             _say("no source files remain to scan")
             continue
         language = names[0]
-        if language != "terraform" and args.policy is None and LANGUAGES[language].infer is None:
-            _say(f"check did not run: {label} commit advice requires --policy")
-            failures += 1
-            continue
         missing = [(name, dependency) for name in names for dependency in detect.missing(name)]
         if missing:
             _say("check did not run: missing " + ", ".join(f"{name}: {dependency}" for name, dependency in missing))
@@ -274,7 +268,7 @@ def main(argv: list[str]) -> int:
                                      description="Advise on layout in a proposed Git commit without changing its files.")
     parser.add_argument("language", nargs="?", default="auto", help="Language or checkout-relative directory (default: auto)")
     parser.add_argument("directory", nargs="?", help="Checkout-relative source directory")
-    parser.add_argument("--policy", help="Checkout-relative policy in the proposed commit; required for languages without inference")
+    parser.add_argument("--policy", help="Checkout-relative policy in the proposed commit")
     parser.add_argument("--source-root", action="append", default=[], help="Python import root in the proposed commit")
     candidate = parser.add_mutually_exclusive_group()
     candidate.add_argument("--base", metavar="REV", help="Check the worktree, untracked files included, against the "

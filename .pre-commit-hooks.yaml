@@ -1,0 +1,8 @@
+- id: fractal
+  name: Fractal commit advice
+  description: Review staged file placement without modifying the checkout
+  entry: fractal check-commit
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true

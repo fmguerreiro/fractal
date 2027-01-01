@@ -5,13 +5,15 @@ build-backend = "hatchling.build"
 [project]
 name = "fractal-planner"
 version = "0.1.0"
-description = "Shows where each file should live from its imports, then moves it safely."
+description = "Find misplaced files from their imports, preview moves and update references."
+keywords = ["refactoring", "static analysis", "dependency graph", "code organization"]
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
+mcp = ["mcp>=1.12,<2"]
 csharp = ["tree-sitter==0.25.2", "tree-sitter-c-sharp==0.25.1"]
 dart = ["tree-sitter==0.25.2", "tree-sitter-dart==0.1.0"]
 elixir = ["tree-sitter==0.25.2", "tree-sitter-elixir==0.3.5"]
@@ -36,9 +38,15 @@ zig = ["tree-sitter==0.25.2", "tree-sitter-zig==1.1.2"]
 
 [project.urls]
 Repository = "https://github.com/fmguerreiro/fractal"
+Documentation = "https://github.com/fmguerreiro/fractal/blob/v0.1.0/docs/reference.md"
+Issues = "https://github.com/fmguerreiro/fractal/issues"
 
 [project.scripts]
 fractal = "fractal.cli:main"
+fractal-mcp = "fractal.mcp:main"
+
+[tool.hatch.build.targets.sdist]
+include = ["/fractal", "/README.md", "/LICENSE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["fractal"]
