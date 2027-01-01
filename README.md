@@ -5,7 +5,7 @@ How much of `shared/` is actually shared? Fractal reads your imports and suggest
 From your project root, try a read-only scan with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uvx --from git+https://github.com/fmguerreiro/fractal@v0.1.0 fractal scan --format markdown
+uvx --from fractal-planner fractal scan --format markdown
 ```
 
 No policy file is needed. If a scanner needs an [extra parser or compiler](#install), the report tells you which one. Review the warnings: a missed import can make a shared file look private.
@@ -19,16 +19,16 @@ No policy file is needed. If a scanner needs an [extra parser or compiler](#inst
 
 ## Install
 
-With Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) (or use `pipx install` instead):
+Install [Fractal from PyPI](https://pypi.org/project/fractal-planner/) with Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) (or use `pipx install fractal-planner` instead):
 
 ```sh
-uv tool install git+https://github.com/fmguerreiro/fractal@v0.1.0
+uv tool install fractal-planner
 ```
 
 Choose the optional parsers for the languages you want to scan. For example, to scan Ruby and Go:
 
 ```sh
-uv tool install 'fractal-planner[ruby,go] @ git+https://github.com/fmguerreiro/fractal@v0.1.0'
+uv tool install 'fractal-planner[ruby,go]'
 ```
 
 Use the scan name as the extra for `csharp` (C#), `dart`, `elixir`, `fortran`, `fsharp` (F#), `gdscript`, `go`, `haskell`, `java`, `julia`, `kotlin`, `lua`, `nix`, `ocaml`, `php`, `ruby`, `rust`, `scala`, `solidity`, `swift` and `zig`. Python, Gleam and Clojure need no extra.
