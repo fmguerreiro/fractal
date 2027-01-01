@@ -21,7 +21,7 @@ Code scans index references in tests as well as production files, but tests are 
 
 ### Language adapters
 
-Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua scans require their [optional parser extras](../README.md#install). They support policies, staged commit reviews, and [rewriting a conservative subset](#apply-code-moves).
+Check the [parser and compiler requirements](../README.md#install) before scanning. The adapters below support policies, staged commit reviews and [checked moves](#apply-code-moves).
 
 | Adapter | Resolved references and limits |
 | --- | --- |
@@ -34,6 +34,22 @@ Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua scans require their [optiona
 | Rust | Explicit module declarations and local `use` paths resolve within conventional crate entry points; dynamic or unsupported module paths are not inferred. |
 | Dart | Literal relative and same-package `package:` imports and exports resolve to scanned files. Part relationships constrain moves; conditional and external package URIs are not resolved as ordinary imports. |
 | Lua | Literal `require` names resolve under the scan directory to a `.lua` file or `init.lua`. Dynamic, shadowed, ambiguous and unresolved calls are reported. |
+| `zig` | Local `.zig` files in literal `@import`, `@embedFile` and `build.zig` `.path` calls. Named modules come from the build, not the file inventory. |
+| `gleam` | Local module paths, including aliased and unqualified imports. |
+| `elixir` | Module declarations, aliases, local module references and literal `Code` file loads relative to `__DIR__`. |
+| `scala` | Imports and local symbols under one unbraced package declaration per file. |
+| `vue`, `svelte`, `astro` | Each scans all three component types together with JavaScript and TypeScript. Relative module paths resolve in scripts and Astro frontmatter. |
+| `swift` | The compiler indexes one standalone module of functions and structs. Swift packages and Xcode projects are unsupported. |
+| `c`, `cpp` | Both scan C and C++ together. Clang checks quoted includes relative to the including file, without project build flags. |
+| `haskell` | Explicit module declarations matching their paths, imports and qualified uses. |
+| `clojure` | Path-based namespaces, static `:require` forms and qualified names in `.clj`, `.cljs` and `.cljc` files. |
+| `fsharp` | Local modules, script `#load` paths and ordered `.fsproj` compile entries. |
+| `ocaml` | Compilation units and literal `#use` paths relative to the checkout. |
+| `gdscript` | Scan a directory containing `project.godot`. Fractal tracks literal script loads, inheritance, `get_tree().change_scene_to_file("res://…")`, text resource paths, the main scene and autoloads. |
+| `solidity` | Relative and source-root imports without remapping. |
+| `julia` | Unconditional literal `include` calls and local modules imported after inclusion. |
+| `fortran` | Module declarations, `USE` dependencies and literal `INCLUDE` paths. |
+| `nix` | Local `.nix` paths and direct directory imports via `default.nix`. Fractal does not evaluate expressions or infer what a directory stored in a variable refers to. |
 
 Go, Java, Kotlin and C# use `unit:package` graphs. A package ID is its directory path, and `members` lists its scanned files; nested package directories are separate groups. A package can move only when all members are eligible and the policy opts in the package: `movable` must cover every member, while a feature or `sharedHomes` can select the package directory. There is no partial package selection. Go tests co-located with production files can move with their package, but their references do not own dependencies.
 
@@ -114,6 +130,17 @@ The supported subset depends on the language:
 | Rust | Explicit sibling modules moved into an existing module, with supported module declarations and `use` paths. Moves that change restricted visibility, involve unsupported attributes or macros, or require rewriting other paths are refused. |
 | Dart | Literal relative and same-package imports and exports. Rewriting part relationships, conditional imports, or imports across package boundaries is unsupported. |
 | Lua | Literal, unshadowed `require` calls resolved within the scan directory. Dynamic, ambiguous or unresolved names and moves outside the search root are refused. |
+| Zig, Solidity, Nix | Rewrites local paths. Computed imports, Foundry or remapping configuration and interpolated Nix paths prevent moves. |
+| Gleam, Haskell, Clojure | Updates module or namespace paths and supported references. Haskell moves with Cabal manifests and dynamic Clojure namespace operations are unsupported. |
+| Elixir, Scala | Preserves module and package names. Updates supported Elixir file loads. Scala moves must stay in the same source root. |
+| Vue, Svelte, Astro | Updates relative script imports, including references from plain scripts. Dynamic paths, unsupported script attributes and template or style assets can prevent moves. |
+| Swift | Keeps names unchanged and compares compiler symbol identities before and after relocation. Macros, attributes and file-private declarations are unsupported. |
+| C, C++ | Moves headers only. Updates both incoming and outgoing includes. Macro includes and conditional preprocessing other than supported header guards are refused. |
+| F#, OCaml | Updates F# script loads and explicit project entries without reordering them. Updates OCaml `#use` paths, but refuses directory changes for Dune projects or referenced compilation units. |
+| GDScript | Moves `.gd`, `.tscn` and `.tres` files. Runtime loads require `res://` paths. `preload` and `extends` also accept script-relative paths. Dynamic loads, binary resources and resource UID sidecars prevent moves. |
+| Julia, Fortran | Updates literal includes while preserving module names. Dynamic Julia includes and ambiguous local module references prevent moves. |
+
+For example, if `app/hero.gd` is the only production file that loads `res://shared/stats.tres`, put `{"movable":["shared/stats.tres"]}` in `layout.json` beside `project.godot`. Run `fractal scan gdscript . --policy layout.json --diff` to preview the move to `app/hero/stats.tres` and the new resource paths. Replace `--diff` with `--apply` to write them.
 
 Package moves require every member to be eligible and reject untracked package resources or occupied destinations. Fractal checks the rewritten tree for diagnostics, matching discovered references and a stable placement, but this is not a build or a proof of behavior. Review framework conventions, dynamic references, resources and external consumers, then run your project's tests and other validation.
 
@@ -137,7 +164,7 @@ uncommitted change instead, including untracked files that Git does not
 ignore. `--base origin/main` also covers the commits already on the branch.
 
 Fractal reports moves for changed source files, or for a package when any member changed. TypeScript and JavaScript use Next.js feature
-inference unless you supply `--policy`. Python, Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart and Lua require a policy;
+inference unless you supply `--policy`. All other code adapters require a policy;
 Python also accepts `--source-root`.
 Terraform reports groups involving changed files and possible shared-module
 extraction involving changed modules. It does not run Terraform or touch state.

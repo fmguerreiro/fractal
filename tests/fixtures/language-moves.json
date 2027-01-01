@@ -1,0 +1,354 @@
+{
+  "gleam": {
+    "sources": {
+      "src/app.gleam": "import shared.{value}\npub fn run() { shared.value() }\n",
+      "src/shared.gleam": "pub fn value() { 1 }\n",
+      "tests/observer.gleam": "import shared as s\npub fn run() { s.value() }\n"
+    },
+    "consumer": "src/app.gleam",
+    "observer": "tests/observer.gleam",
+    "dependency": "src/shared.gleam",
+    "destination": "src/app/shared.gleam",
+    "bad": {
+      "src/app.gleam": "import shared/\npub fn run() { 1 }\n"
+    },
+    "expected": {
+      "src/app.gleam": "import app/shared.{value}",
+      "src/app/shared.gleam": "pub fn value()",
+      "tests/observer.gleam": "import app/shared as s"
+    }
+  },
+  "elixir": {
+    "sources": {
+      "app/consumer.ex": "defmodule App.Consumer do\n  Code.require_file(\"lib/helper.ex\", __DIR__)\n  alias App.Helper\n  def run, do: Helper.run()\nend\n",
+      "app/lib/helper.ex": "defmodule App.Helper do\n  def run, do: :ok\nend\n",
+      "tests/observer.exs": "defmodule Observer do\n  alias App.Helper\nend\n"
+    },
+    "consumer": "app/consumer.ex",
+    "observer": "tests/observer.exs",
+    "dependency": "app/lib/helper.ex",
+    "destination": "app/consumer/helper.ex",
+    "bad": {
+      "app/consumer.ex": "defmodule App.Consumer do\n  Code.require_file(path(), __DIR__)\n  alias App.Helper\nend\n"
+    },
+    "expected": {
+      "app/consumer.ex": "Code.require_file(\"consumer/helper.ex\", __DIR__)",
+      "app/consumer/helper.ex": "defmodule App.Helper"
+    }
+  },
+  "scala": {
+    "sources": {
+      "src/main/scala/app/consumer/Consumer.scala": "package app.consumer\nimport app.lib.Helper\nobject Consumer { val x = Helper.run() }\n",
+      "src/main/scala/app/lib/Helper.scala": "package app.lib\nobject Helper { def run() = 1 }\n",
+      "tests/Observer.scala": "package checks\nimport app.lib.Helper\nobject Observer { val x = Helper.run() }\n"
+    },
+    "consumer": "src/main/scala/app/consumer/Consumer.scala",
+    "observer": "tests/Observer.scala",
+    "dependency": "src/main/scala/app/lib/Helper.scala",
+    "destination": "src/main/scala/app/consumer/consumer/Helper.scala",
+    "bad": {
+      "src/main/scala/app/lib/Helper.scala": "package app.lib { object Helper }\n"
+    },
+    "expected": {
+      "src/main/scala/app/consumer/Consumer.scala": "import app.lib.Helper",
+      "src/main/scala/app/consumer/consumer/Helper.scala": "package app.lib"
+    }
+  },
+  "vue": {
+    "sources": {
+      "Consumer.vue": "<script setup lang=\"ts\">\nimport { value } from './dep';\n</script>\n<template>{{ value }}</template>\n",
+      "dep.ts": "export const value = 1;\n",
+      "tests/watch.ts": "import { value } from '../dep';\n"
+    },
+    "consumer": "Consumer.vue",
+    "observer": "tests/watch.ts",
+    "dependency": "dep.ts",
+    "destination": "consumer/dep.ts",
+    "bad": {
+      "Consumer.vue": "<script setup>\nimport(path);\n</script>\n"
+    },
+    "expected": {
+      "Consumer.vue": "./consumer/dep",
+      "tests/watch.ts": "../consumer/dep"
+    }
+  },
+  "svelte": {
+    "sources": {
+      "Consumer.svelte": "<script lang=\"ts\">\nimport { value } from './dep';\n</script>\n<p>{value}</p>\n",
+      "dep.ts": "export const value = 1;\n",
+      "tests/watch.ts": "import { value } from '../dep';\n"
+    },
+    "consumer": "Consumer.svelte",
+    "observer": "tests/watch.ts",
+    "dependency": "dep.ts",
+    "destination": "consumer/dep.ts",
+    "bad": {
+      "Consumer.svelte": "<script>\nimport(path);\n</script>\n"
+    },
+    "expected": {
+      "Consumer.svelte": "./consumer/dep",
+      "tests/watch.ts": "../consumer/dep"
+    }
+  },
+  "astro": {
+    "sources": {
+      "Consumer.astro": "---\nimport { value } from './dep';\n---\n<p>{value}</p>\n",
+      "dep.ts": "export const value = 1;\n",
+      "tests/watch.ts": "import { value } from '../dep';\n"
+    },
+    "consumer": "Consumer.astro",
+    "observer": "tests/watch.ts",
+    "dependency": "dep.ts",
+    "destination": "consumer/dep.ts",
+    "bad": {
+      "Consumer.astro": "---\nimport(path);\n---\n<p>hello</p>\n"
+    },
+    "expected": {
+      "Consumer.astro": "./consumer/dep",
+      "tests/watch.ts": "../consumer/dep"
+    }
+  },
+  "swift": {
+    "sources": {
+      "Helper.swift": "struct Helper {\n  let value: Int\n  func add(_ n: Int) -> Int { value + n }\n}\n",
+      "Main.swift": "func run(_ helper: Helper) -> Int { helper.add(2) }\n",
+      "tests/Observer.swift": "func observe(_ helper: Helper) -> Int { helper.add(3) }\n"
+    },
+    "consumer": "Main.swift",
+    "observer": "tests/Observer.swift",
+    "dependency": "Helper.swift",
+    "destination": "main/Helper.swift",
+    "bad": {
+      "Helper.swift": "struct Helper { let value: Int; func add(_ n: Int) -> Int { #line } }\n"
+    },
+    "expected": {
+      "main/Helper.swift": "func add(_ n: Int) -> Int { value + n }",
+      "Main.swift": "helper.add(2)",
+      "tests/Observer.swift": "helper.add(3)"
+    }
+  },
+  "c": {
+    "sources": {
+      "src/feature.c": "#include <stdio.h>\n#include \"helper.h\"\nint feature(void) { return helper(); }\n",
+      "src/helper.h": "#ifndef HELPER_H\n#define HELPER_H\n#include \"inner.h\"\nint helper(void);\n#endif\n",
+      "src/inner.h": "#pragma once\nint inner(void);\n",
+      "tests/observer.cpp": "#include \"../src/helper.h\"\nint observe() { return helper(); }\n"
+    },
+    "consumer": "src/feature.c",
+    "observer": "tests/observer.cpp",
+    "dependency": "src/helper.h",
+    "destination": "src/feature/helper.h",
+    "bad": {
+      "src/feature.c": "#include HEADER\nint feature(void) { return 0; }\n"
+    },
+    "expected": {
+      "src/feature.c": "#include \"feature/helper.h\"",
+      "src/feature/helper.h": "#include \"../inner.h\"",
+      "tests/observer.cpp": "#include \"../src/feature/helper.h\""
+    }
+  },
+  "cpp": {
+    "sources": {
+      "src/feature.cpp": "#include <vector>\n#include \"helper.hpp\"\nint feature() { return helper(); }\n",
+      "src/helper.hpp": "#ifndef HELPER_HPP\n#define HELPER_HPP\n#include \"inner.h\"\nint helper();\n#endif\n",
+      "src/inner.h": "#pragma once\nint inner();\n",
+      "tests/observer.c": "#include \"../src/helper.hpp\"\nint observe(void) { return 0; }\n"
+    },
+    "consumer": "src/feature.cpp",
+    "observer": "tests/observer.c",
+    "dependency": "src/helper.hpp",
+    "destination": "src/feature/helper.hpp",
+    "bad": {
+      "src/feature.cpp": "#include HEADER\nint feature() { return 0; }\n"
+    },
+    "expected": {
+      "src/feature.cpp": "#include \"feature/helper.hpp\"",
+      "src/feature/helper.hpp": "#include \"../inner.h\"",
+      "tests/observer.c": "#include \"../src/feature/helper.hpp\""
+    }
+  },
+  "haskell": {
+    "sources": {
+      "src/App.hs": "module App where\nimport Shared\nrun = Shared.value\n",
+      "src/Shared.hs": "module Shared where\nvalue = 1\n",
+      "tests/Observer.hs": "module Observer where\nimport qualified Shared as S\nrun = S.value\n"
+    },
+    "consumer": "src/App.hs",
+    "observer": "tests/Observer.hs",
+    "dependency": "src/Shared.hs",
+    "destination": "src/App/Shared.hs",
+    "bad": {
+      "src/Shared.hs": "module Wrong where\nvalue = 1\n"
+    },
+    "expected": {
+      "src/App.hs": "import App.Shared as Shared",
+      "src/App/Shared.hs": "module App.Shared where",
+      "tests/Observer.hs": "import qualified App.Shared as S"
+    }
+  },
+  "clojure": {
+    "sources": {
+      "src/app/service.clj": "(ns app.service (:require [app.util :as util]))\n(defn run [] (util/value))\n",
+      "src/app/util.clj": "(ns app.util)\n(defn value [] :ok)\n",
+      "tests/app/observer.clj": "(ns app.observer (:require [app.util :as util]))\n(def result (app.util/value))\n"
+    },
+    "consumer": "src/app/service.clj",
+    "observer": "tests/app/observer.clj",
+    "dependency": "src/app/util.clj",
+    "destination": "src/app/service/util.clj",
+    "bad": {
+      "src/app/service.clj": "(ns app.service (:require [app.util :as util]))\n(require (symbol \"app.util\"))\n"
+    },
+    "expected": {
+      "src/app/service/util.clj": "(ns app.service.util)",
+      "src/app/service.clj": "[app.service.util :as util]",
+      "tests/app/observer.clj": "(app.service.util/value)"
+    }
+  },
+  "fsharp": {
+    "sources": {
+      "app.fsproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <Compile Include=\"dep.fs\" />\n    <Compile Include=\"app.fs\" />\n    <Compile Include=\"tests/check.fs\" />\n  </ItemGroup>\n</Project>\n",
+      "dep.fs": "module Dep\nlet value = 1\n",
+      "app.fs": "module App\nopen Dep\nlet value = Dep.value\n",
+      "tests/check.fs": "module Check\nopen Dep\nlet value = Dep.value\n"
+    },
+    "consumer": "app.fs",
+    "observer": "tests/check.fs",
+    "dependency": "dep.fs",
+    "destination": "app/dep.fs",
+    "bad": {
+      "app.fsproj": "<Project><ItemGroup><Compile Include=\"*.fs\" /></ItemGroup></Project>\n"
+    },
+    "expected": {
+      "app.fsproj": "Include=\"app/dep.fs\""
+    }
+  },
+  "ocaml": {
+    "sources": {
+      "dep.ml": "let value = 1\n",
+      "app.ml": "#use \"dep.ml\";;\nlet result = value + 1\n",
+      "tests/check.ml": "#use \"dep.ml\";;\nlet result = value\n"
+    },
+    "consumer": "app.ml",
+    "observer": "tests/check.ml",
+    "dependency": "dep.ml",
+    "destination": "app/dep.ml",
+    "bad": {
+      "app.ml": "#use (Sys.getenv \"FILE\");;\n"
+    },
+    "expected": {
+      "app.ml": "#use \"app/dep.ml\";;",
+      "tests/check.ml": "#use \"app/dep.ml\";;"
+    }
+  },
+  "gdscript": {
+    "sources": {
+      "project.godot": "config_version=5\n",
+      "app/hero.gd": "extends Node\nconst Stats = preload(\"res://shared/stats.tres\")\n",
+      "app/hero.tscn": "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://app/hero.gd\" id=\"1\"]\n\n[node name=\"Hero\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+      "shared/stats.tres": "[gd_resource type=\"Resource\" format=3]\n\n[resource]\n",
+      "tests/hero_test.tscn": "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Resource\" path=\"res://shared/stats.tres\" id=\"1\"]\n\n[node name=\"Test\" type=\"Node\"]\nmetadata/stats = ExtResource(\"1\")\n"
+    },
+    "consumer": "app/hero.gd",
+    "observer": "tests/hero_test.tscn",
+    "dependency": "shared/stats.tres",
+    "destination": "app/hero/stats.tres",
+    "bad": {
+      "app/hero.gd": "extends Node\nvar stats = load(get_path())\n"
+    },
+    "expected": {
+      "app/hero.gd": "res://app/hero/stats.tres",
+      "tests/hero_test.tscn": "res://app/hero/stats.tres"
+    }
+  },
+  "julia": {
+    "sources": {
+      "consumer.jl": "include(\"dep.jl\")\nusing .Dep: value\nvalue()\n",
+      "dep.jl": "module Dep\nvalue() = 1\nend\n",
+      "tests/observer.jl": "include(\"../dep.jl\")\nusing .Dep: value\nvalue()\n"
+    },
+    "consumer": "consumer.jl",
+    "observer": "tests/observer.jl",
+    "dependency": "dep.jl",
+    "destination": "consumer/dep.jl",
+    "bad": {
+      "consumer.jl": "include(path)\n"
+    },
+    "expected": {
+      "consumer.jl": "include(\"consumer/dep.jl\")",
+      "tests/observer.jl": "include(\"../consumer/dep.jl\")"
+    }
+  },
+  "fortran": {
+    "sources": {
+      "consumer.f90": "program main\n  use dep, only: value\n  print *, value\nend program main\n",
+      "dep.f90": "module dep\n  integer :: value = 1\nend module dep\n",
+      "tests/observer.f90": "program observer\n  use dep, only: value\n  print *, value\nend program observer\n"
+    },
+    "consumer": "consumer.f90",
+    "observer": "tests/observer.f90",
+    "dependency": "dep.f90",
+    "destination": "consumer/dep.f90",
+    "bad": {
+      "consumer.f90": "program main\n use unknown\nend program main\n"
+    },
+    "expected": {
+      "consumer.f90": "use dep, only: value",
+      "consumer/dep.f90": "module dep"
+    }
+  },
+  "zig": {
+    "sources": {
+      "app.zig": "const dep = @import(\"dep.zig\");\n",
+      "dep.zig": "pub const value = 1;\n",
+      "tests/watch.zig": "const dep = @import(\"../dep.zig\");\n"
+    },
+    "consumer": "app.zig",
+    "observer": "tests/watch.zig",
+    "dependency": "dep.zig",
+    "destination": "app/dep.zig",
+    "bad": {
+      "app.zig": "const dep = @import(path);\n"
+    },
+    "expected": {
+      "app.zig": "./app/dep.zig",
+      "tests/watch.zig": "../app/dep.zig"
+    }
+  },
+  "solidity": {
+    "sources": {
+      "app.sol": "import {Dep} from \"./dep.sol\";\n",
+      "dep.sol": "contract Dep {}\n",
+      "tests/watch.sol": "import \"dep.sol\";\n"
+    },
+    "consumer": "app.sol",
+    "observer": "tests/watch.sol",
+    "dependency": "dep.sol",
+    "destination": "app/dep.sol",
+    "bad": {
+      "app.sol": "import \"./missing.sol\";\n"
+    },
+    "expected": {
+      "app.sol": "./app/dep.sol",
+      "tests/watch.sol": "app/dep.sol"
+    }
+  },
+  "nix": {
+    "sources": {
+      "app.nix": "import (./dep.nix)\n",
+      "dep.nix": "{ value = 1; }\n",
+      "tests/watch.nix": "import ../dep.nix\n"
+    },
+    "consumer": "app.nix",
+    "observer": "tests/watch.nix",
+    "dependency": "dep.nix",
+    "destination": "app/dep.nix",
+    "bad": {
+      "app.nix": "import (./. + \"/dep.nix\")\n"
+    },
+    "expected": {
+      "app.nix": "./app/dep.nix",
+      "tests/watch.nix": "../app/dep.nix"
+    }
+  }
+}

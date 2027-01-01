@@ -20,8 +20,8 @@ def parser(language: str) -> Parser:
             f"{language} scanning requires the optional Tree-sitter dependencies; "
             f"install with uv tool install 'fractal-planner[{language}] @ git+https://github.com/fmguerreiro/fractal'"
         ) from error
-    grammar_language = grammar.language_php if language == "php" else grammar.language
-    return Parser(Language(grammar_language()))
+    entry = {"php": "language_php", "ocaml": "language_ocaml"}.get(language, "language")
+    return Parser(Language(getattr(grammar, entry)()))
 
 
 def sources(context: ScanContext, language: str, diagnostics: list[dict[str, Any]],

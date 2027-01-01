@@ -113,6 +113,62 @@ class LanguageContractTests(unittest.TestCase):
         self.assertIn(f"consider moving {dependency} -> {destination}", result.stderr)
         self.assertEqual(self.files(), before)
 
+    def test_nix_directory_import_vs_computed_path(self):
+        self.write("app.nix", "import ./shared/dep.nix")
+        self.write("shared/dep.nix", "{}")
+        self.write("shared/default.nix", "{}")
+        self.write("reader.nix", "builtins . import (./shared)")
+        self.write("layout.json", json.dumps({"movable": ["shared/dep.nix"]}))
+        args = ("scan", "nix", "--policy", "layout.json")
+        report = self.cli(*args, "--diff")
+        self.assertIn(("reader.nix", "shared/default.nix"),
+                      [(e["from"], e["to"]) for e in report["graph"]["edges"]])
+        self.assertIn("rename from shared/dep.nix", report["diff"])
+        for expression in ('builtins.readFile ((./shared) + "/dep.nix")',
+                           'builtins.readFile (let d = ./shared; in d + "/dep.nix")',
+                           'builtins . import (builtins.dirOf ./shared/default.nix + "/dep.nix")'):
+            with self.subTest(expression=expression):
+                self.write("reader.nix", expression)
+                before = self.files()
+                self.run_cli(*args, "--apply", exit_code=2)
+                self.assertEqual(self.files(), before)
+
+    def test_checked_language_moves(self):
+        cases = json.loads((CLI.parent / "tests/fixtures/language-moves.json").read_text())
+        for language, case in cases.items():
+            with self.subTest(language=language), tempfile.TemporaryDirectory() as directory:
+                self.root = Path(directory)
+                if language == "swift" and not shutil.which("swiftc"):
+                    self.skipTest("Swift scans require swiftc")
+                self.exercise_move(language, **case)
+
+    def exercise_move(self, language, sources, consumer, observer, dependency, destination, bad, expected):
+        self.exercise_adapter(language, sources, consumer, observer, dependency, destination, consumer)
+        self.write("policy.json", json.dumps({"movable": [dependency]}))
+        self.write(consumer, sources[consumer])
+        args = ("scan", language, "--policy", "policy.json")
+        before = self.files()
+        diff = self.cli(*args, "--diff")["diff"]
+        self.assertIn(f"rename from {dependency}\nrename to {destination}\n", diff)
+        self.assertEqual(self.files(), before)
+
+        for path, text in bad.items():
+            self.write(path, text)
+        invalid = self.files()
+        self.run_cli(*args, "--apply", exit_code=2)
+        self.assertEqual(self.files(), invalid)
+        for path in bad:
+            self.write(path, sources[path])
+
+        self.assertEqual(self.cli(*args, "--apply")["diff"], diff)
+        after = self.files()
+        self.assertNotIn(dependency, after)
+        self.assertIn(destination, after)
+        for path, fragment in expected.items():
+            self.assertIn(fragment.encode(), after[path])
+        self.assertEqual(self.cli(*args, "--apply")["diff"], "")
+        self.assertEqual(self.files(), after)
+
     @unittest.skipUnless(importlib.util.find_spec("tree_sitter") and
                          importlib.util.find_spec("tree_sitter_dart"),
                          "Dart scans require the optional Dart dependencies")

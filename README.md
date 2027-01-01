@@ -7,7 +7,7 @@ Fractal reads your imports and shows where each file should live: beside the cod
 - **Imports move with the files.** Applying a checked plan rewrites supported references in code or Terraform module paths. Fractal refuses references it can't rewrite safely.
 - **Catch misplaced files before you commit.** `check-commit` reviews your changes without touching them.
 
-It scans TypeScript, JavaScript, Python, Ruby, PHP, Go, Java, Kotlin, C#, Rust, Dart, Lua and Terraform.
+See the [language reference](docs/reference.md#language-adapters) for supported imports, component formats and Godot resources.
 
 ## Install
 
@@ -23,9 +23,11 @@ Choose the optional parsers for the languages you want to scan. For example, to 
 uv tool install 'fractal-planner[ruby,go] @ git+https://github.com/fmguerreiro/fractal'
 ```
 
-The extras are `ruby`, `php`, `go`, `java`, `kotlin`, `csharp` (C#), `rust`, `dart`, and `lua`. See the [adapter reference](docs/reference.md#language-adapters) for what each scan resolves.
+Use the scan name as the extra for `csharp` (C#), `dart`, `elixir`, `fortran`, `fsharp` (F#), `gdscript`, `go`, `haskell`, `java`, `julia`, `kotlin`, `lua`, `nix`, `ocaml`, `php`, `ruby`, `rust`, `scala`, `solidity`, `swift` and `zig`. Python, Gleam and Clojure need no extra.
 
-- **TypeScript and JavaScript scans** need Node.js and Fractal's own copy of the compiler: `npm install --prefix ~/.cache/fractal --ignore-scripts typescript@6.0.3`
+- **TypeScript, JavaScript, Vue, Svelte and Astro** need Node.js and Fractal's own copy of the compiler: `npm install --prefix ~/.cache/fractal --ignore-scripts typescript@6.0.3`
+- **C and C++** need `clang` and `clang++` on `PATH`.
+- **Swift** also needs `swiftc` with its `libIndexStore` library.
 - **Terraform scans** need Go 1.23 or newer, but not Terraform or cloud credentials.
 
 ## Example
