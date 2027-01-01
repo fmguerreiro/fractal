@@ -34,7 +34,7 @@ class AutoScanTests(unittest.TestCase):
         if empty_path:
             env["PATH"] = ""
         return subprocess.run([sys.executable, *(["-S"] if no_site else []), "-B", str(CLI), *args],
-                              cwd=self.root, env=env, capture_output=True, text=True)
+                              cwd=self.root, env=env, capture_output=True, encoding="utf-8")
 
     def json_command(self, *args, status=0, **kwargs):
         result = self.command(*args, **kwargs)
