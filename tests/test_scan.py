@@ -43,7 +43,8 @@ class ScanTests(unittest.TestCase):
         self.assertTrue(any(d["file"] == "src/pkg/typo.py" and "missing" in d["reason"] for d in result["diagnostics"]))
         self.assertEqual([(m["from"], m["to"]) for m in result["preview"]["moves"]],
                          [("src/pkg/support/helper.py", "src/pkg/helper.py")])
-        self.assertEqual(self.cli("scan", "python")["preview"]["moves"], [])
+        self.write("policy.json", "{}")
+        self.assertEqual(self.cli("scan", "python", "--policy", "policy.json")["preview"]["moves"], [])
 
     def test_python_explicit_source_root_resolves_nonstandard_layout(self):
         self.write("modules/acme/service.py", "from acme.helper import value\n")
@@ -112,7 +113,6 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(result["inference"]["externalConsumers"]["components/login/banner.tsx"],
                          ["components/docs/screen.tsx"])
         self.assertEqual(result["inference"]["preservedDirectories"], ["components/login/diff"])
-        self.assertEqual(self.cli("scan", "typescript")["preview"]["moves"], [])
 
     def test_typescript_infers_features_with_already_colocated_helpers(self):
         self.write("tsconfig.json", "{}")

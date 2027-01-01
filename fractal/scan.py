@@ -29,6 +29,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--diff", action="store_true", help="Show validated code edits without writing them")
     mode.add_argument("--apply", action="store_true", help="Apply validated moves and reference edits")
+    mode.add_argument("--format", choices=("json", "markdown"), default="json",
+                      help="Preview output format (default: json)")
     parser.add_argument("language", nargs="?", default="auto",
                         help="Language or directory (default: auto). Languages: " + ", ".join((*LANGUAGES, "terraform")))
     parser.add_argument("directory", nargs="?", help="Checkout-relative source directory")
@@ -53,6 +55,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def _check_options(args: argparse.Namespace) -> None:
+    if args.format == "markdown" and (args.recommend or args.bundle_analysis is not None):
+        raise ValueError("--recommend and --bundle-analysis require JSON output; omit --format markdown")
     if args.infer_features and (args.language not in ("auto", "typescript") or args.policy is not None):
         raise ValueError("--infer-features requires a TypeScript scan without --policy")
     if args.recommend and args.language not in ("auto", "terraform"):
@@ -161,7 +165,7 @@ def _run(root: Path, directory: Path, args: argparse.Namespace, snapshot: bool) 
                 reports[name] = _scan_terraform(root, directory, selected)
                 continue
             if policy is None:
-                policy = code_graph.load_policy(root / args.policy if args.policy is not None else None)
+                policy = code_graph.load_policy(root / args.policy) if args.policy is not None else {"movable": ["."]}
                 if writing and policy.get("sharedHomes"):
                     raise ValueError("sharedHomes requires an updated policy after moving; use a preview scan")
             extensions = LANGUAGES[name].extensions
@@ -235,8 +239,13 @@ def main(argv: list[str], *, detect_only: bool = False) -> int:
             parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
             result = _summary(detect.detect(root, _directory(root, parser.parse_args(argv).directory)))
         else:
-            result = report(root, parse_args(argv))
-        print(json.dumps(result, indent=2))
+            args = parse_args(argv)
+            result = report(root, args)
+        if not detect_only and args.format == "markdown":
+            from fractal.markdown import render
+            sys.stdout.buffer.write((render(result, args.language) + "\n").encode("utf-8"))
+        else:
+            print(json.dumps(result, indent=2))
         return 2 if result.get("errors") else 0
     except (OSError, SyntaxError, ValueError) as error:
         print(f"fractal: {error}", file=sys.stderr)

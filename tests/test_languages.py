@@ -48,7 +48,10 @@ class LanguageContractTests(unittest.TestCase):
         self.assertTrue(edges[consumer, dependency]["ownership"])
         self.assertTrue(edges[observer, dependency]["resolved"])
         self.assertFalse(edges[observer, dependency]["ownership"])
-        self.assertEqual(default["preview"]["moves"], [])
+        proposed = {move["from"]: move["to"] for move in default["preview"]["moves"]}
+        owner = Path(proposed.get(consumer, consumer))
+        relative = Path(destination).relative_to(Path(consumer).parent)
+        self.assertEqual(Path(proposed[dependency]), owner.parent / relative)
 
         self.write("policy.json", json.dumps({"movable": [dependency]}))
         before = self.files()

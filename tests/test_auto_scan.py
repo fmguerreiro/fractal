@@ -52,6 +52,21 @@ class AutoScanTests(unittest.TestCase):
                     self.assertEqual(result["reports"], {})
                     self.assertEqual(result["errors"], {})
 
+    def test_markdown_preserves_partial_results_and_quotes_paths(self):
+        self.put("app.py", "from helper import value\n")
+        self.put("helper.py", "value = 1\n")
+        self.put("odd`dir\n# heading/broken.py", "def broken(:\n")
+        self.put("App.vue", "<div />")
+        before = self.files()
+        result = self.command("scan", "--format", "markdown", empty_path=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("_app/helper.py", result.stdout)
+        self.assertIn("sole consumer", result.stdout)
+        self.assertIn("node", result.stdout)
+        self.assertIn(r"odd\x60dir\n# heading/broken.py", result.stdout)
+        self.assertNotIn("\n# heading", result.stdout)
+        self.assertEqual(self.files(), before)
+
     def test_detect_and_scan_respect_directory_scope(self):
         self.put("inside/a.py", "value = 1\n")
         self.put("inside/b.py", "value = 2\n")
@@ -93,6 +108,10 @@ class AutoScanTests(unittest.TestCase):
         self.assertEqual(scanned["reports"], {})
         self.assertEqual(set(scanned["errors"]), {"svelte"})
         self.assertTrue(scanned["errors"]["svelte"])
+        markdown = self.command("scan", "--format", "markdown", empty_path=True)
+        self.assertEqual(markdown.returncode, 2)
+        self.assertIn("vue", markdown.stdout)
+        self.assertIn("svelte", markdown.stdout)
 
     def test_shared_scanner_success_includes_both_component_languages(self):
         self.put("App.svelte", "<div>Hello</div>\n")
@@ -107,6 +126,10 @@ class AutoScanTests(unittest.TestCase):
         self.assertEqual(result["languages"]["vue"]["scanner"], "svelte")
         files = result["reports"]["svelte"]["graph"]["files"]
         self.assertEqual({file["path"] for file in files}, {"App.svelte", "App.vue"})
+        markdown = self.command("scan", "--format", "markdown")
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
+        self.assertIn("vue", markdown.stdout)
+        self.assertIn("svelte", markdown.stdout)
 
     def test_partial_scan_keeps_successful_report_and_prints_errors(self):
         self.put("ok.py", "value = 1\n")
