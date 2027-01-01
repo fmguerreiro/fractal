@@ -1,0 +1,35 @@
+name: Placement feedback
+description: Share a placement suggestion or obstacle from trying Fractal.
+title: "Placement feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Do not include secrets, private source code, customer data, or identifying paths. Share a minimal sanitized example instead; omit anything you cannot share publicly.
+  - type: textarea
+    id: context
+    attributes:
+      label: What were you trying to organize?
+      description: Include the language, Fractal version or installation source, and relevant project shape. A repository link is optional.
+      placeholder: "Python project with a shared helper and two features; installed from a Git revision."
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: Give a sanitized command and minimal file/import structure, or describe the step where you got stuck. Do not paste a full report without reviewing it first.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the suggested placement or error, why it did or did not fit, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: What did you do next?
+      description: Optionally tell us whether you accepted, changed, or skipped the suggestion, and what would help you continue.

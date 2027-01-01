@@ -17,6 +17,8 @@ fractal scan terraform infra
 
 An explicit language report contains `graph`, `preview` (moves and reasons files stay put), and `diagnostics`.
 
+Use `fractal scan --format markdown > placement.md` to share a read-only summary. Check diagnostics and remove any private paths before sharing. Omit `--format` for the full JSON report, including pinned files and detailed analysis.
+
 TypeScript and JavaScript scans need the [compiler install](../README.md#install). Fractal uses `tsconfig.json` or, if absent, `jsconfig.json`. A directory with `next.config.*` can also be scanned with default import settings.
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
@@ -106,7 +108,7 @@ Treat the report as a shortlist. Fractal follows source imports; a value import 
 
 ### Preview moves with a policy
 
-Code scans propose no moves by default. Pass `--policy path/to/policy.json` to make selected files eligible. For example:
+By default, code scans consider all eligible files in scope (`{"movable":["."]}`). A narrow scan can miss consumers outside the directory. Pass `--policy path/to/policy.json` to replace that default. An empty policy `{}` keeps every file in place. For example, to select two features:
 
 ```json
 {
@@ -181,11 +183,10 @@ By default Fractal checks what is staged. `--base HEAD` checks every
 uncommitted change instead, including untracked files that Git does not
 ignore. `--base origin/main` also covers the commits already on the branch.
 
-`fractal check-commit`, `fractal check-commit [dir]`, and `fractal check-commit auto [dir]` detect affected scanner groups in the staged changes by default. They also consider deleted files from the previous snapshot. A group without feature inference needs `--policy`; TypeScript uses inference by default and Terraform uses recommendations. In auto mode `--source-root` applies to Python.
+`fractal check-commit`, `fractal check-commit [dir]`, and `fractal check-commit auto [dir]` detect affected scanner groups in the staged changes by default. They also consider deleted files from the previous snapshot. In auto mode `--source-root` applies to Python.
 
 Fractal reports moves for changed source files, or for a package when any member changed. TypeScript and JavaScript use Next.js feature
-inference unless you supply `--policy`. All other code adapters require a policy;
-Python also accepts `--source-root`.
+inference unless you supply `--policy`. Other code scanners use the same placement rules as `scan`.
 Terraform reports groups involving changed files and possible shared-module
 extraction involving changed modules. It does not run Terraform or touch state.
 
@@ -252,7 +253,7 @@ Deployment roots, shared modules, and paths found in documentation or scripts st
 
 Define `LANGUAGE` in `fractal/<language>/adapter.py` and register it in `fractal/registry.py`. The [Ruby adapter](../fractal/ruby/adapter.py) shows how to return source roots, references and diagnostics from the scan inventory. Keep optional parsers lazy so other languages work without them.
 
-Files stay fixed until `classify` marks them eligible and a policy selects them. A `rewriteable` edge permits a preview, not a write. The policy-scan workflow requires a `rewrite` implementation; checked-graph application uses `apply` and `apply_extensions` and must validate the graph against the source before writing.
+Only files marked eligible by `classify` can move. A `rewriteable` edge permits a preview, not a write. The policy-scan workflow requires a `rewrite` implementation; checked-graph application uses `apply` and `apply_extensions` and must validate the graph against the source before writing.
 
 Add a fixture to [the shared contract tests](../tests/test_languages.py). Test unresolved and unsupported references, scan directory limits and staged commit advice for the new language.
 
