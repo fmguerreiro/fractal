@@ -13,8 +13,8 @@ from fractal.terraform.run import run as run_terraform
 
 def main() -> int:
     arguments = sys.argv[1:]
-    if arguments[:1] == ["scan"]:
-        return scan.main(arguments[1:])
+    if arguments[:1] in (["scan"], ["detect"]):
+        return scan.main(arguments[1:], detect_only=arguments[0] == "detect")
     if arguments[:1] == ["check-commit"]:
         return commit_advice.main(arguments[1:])
     parser = argparse.ArgumentParser(
@@ -22,6 +22,7 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Plan file or Terraform module placement, or apply checked moves.",
         epilog="commands:\n"
+               "  fractal detect --help        list languages and missing scanner dependencies\n"
                "  fractal scan --help          discover dependencies, preview or apply moves\n"
                "  fractal check-commit --help  review the layout of a proposed Git commit",
     )

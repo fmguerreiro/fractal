@@ -5,19 +5,37 @@
 Run from the project checkout root. No graph file or placement policy is needed to see dependencies.
 
 ```sh
+fractal scan
+fractal scan auto web
+fractal scan web
+fractal detect web
 fractal scan typescript web
 fractal scan python backend
 fractal scan ruby backend
 fractal scan terraform infra
 ```
 
-The report contains `graph`, `preview` (moves and reasons files stay put), and `diagnostics`.
+An explicit language report contains `graph`, `preview` (moves and reasons files stay put), and `diagnostics`.
 
 TypeScript and JavaScript scans need the [compiler install](../README.md#install). Fractal uses `tsconfig.json` or, if absent, `jsconfig.json`. A directory with `next.config.*` can also be scanned with default import settings.
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
 Code scans index references in tests as well as production files, but tests are observers: their references do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag unsupported or unresolved references; the scan does not verify third-party packages or detect every framework convention. Scan graphs are previews and cannot authorize writes; use a full-checkout policy scan or a separately checked graph to apply supported moves.
+
+### Automatic detection
+
+`fractal detect [dir]` lists supported languages, file counts and missing scanner dependencies without running the scanners. `fractal scan [dir]` runs them. Use `fractal scan auto python` to scan a directory named `python` rather than select the Python scanner.
+
+Automatic previews return `languages`, `diagnostics`, `reports` and `errors`. Use each language's `scanner` key to find its report or error. If a scanner fails, Fractal still prints the other reports and exits 2. An empty directory produces an empty preview.
+
+JavaScript uses the TypeScript scanner. Automatic scans look for one configuration shared by all TypeScript and JavaScript files within the selected directory, falling back to default import settings. Scan projects separately if they use different import aliases.
+
+C and C++ share one report, as do Vue, Svelte and Astro. Nearby source files and CMake or Meson declarations determine whether `.h` files count as C, C++ or both. Without clues, they count as C.
+
+`--source-root` applies to Python, `--infer-features` to TypeScript, and `--allow-move` and `--recommend` to Terraform. `--bundle-analysis` requires an explicit `typescript` scan. Each code scanner must recognize the feature roots in a shared `--policy`.
+
+Automatic `--diff` and `--apply` require a full checkout, a policy and scan-rewrite support from every detected scanner. Fractal validates all moves before writing any of them. Use the checked-graph workflow for Python and TypeScript.
 
 ### Language adapters
 
@@ -162,6 +180,8 @@ fractal check-commit terraform infra --base HEAD
 By default Fractal checks what is staged. `--base HEAD` checks every
 uncommitted change instead, including untracked files that Git does not
 ignore. `--base origin/main` also covers the commits already on the branch.
+
+`fractal check-commit`, `fractal check-commit [dir]`, and `fractal check-commit auto [dir]` detect affected scanner groups in the staged changes by default. They also consider deleted files from the previous snapshot. A group without feature inference needs `--policy`; TypeScript uses inference by default and Terraform uses recommendations. In auto mode `--source-root` applies to Python.
 
 Fractal reports moves for changed source files, or for a package when any member changed. TypeScript and JavaScript use Next.js feature
 inference unless you supply `--policy`. All other code adapters require a policy;

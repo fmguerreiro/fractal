@@ -10,11 +10,11 @@ from fractal.inventory import EXCLUDED_DIRS
 
 
 def discover(root: Path, directory: Path, files: list[str], *,
-             snapshot: bool, collect_symbols: bool, linked_files: list[str]) -> dict:
+             snapshot: bool, collect_symbols: bool, linked_files: list[str], automatic: bool) -> dict:
     configs = (directory / "tsconfig.json", directory / "jsconfig.json")
     config = next((path for path in configs if path.exists() or path.is_symlink()), None)
     if config is None:
-        if not any(path.is_file() and not path.is_symlink() for path in directory.glob("next.config.*")):
+        if not automatic and not any(path.is_file() and not path.is_symlink() for path in directory.glob("next.config.*")):
             raise ValueError(f"expected tsconfig.json, jsconfig.json, or next.config.* in {directory.relative_to(root)}")
     elif not config.is_file() or config.is_symlink():
         raise ValueError(f"expected a regular configuration file: {config.relative_to(root)}")

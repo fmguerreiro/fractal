@@ -1,4 +1,5 @@
-from pathlib import PurePosixPath
+from os.path import commonpath
+from pathlib import Path, PurePosixPath
 
 from fractal.language import Discovery, FileRole, Language, ScanContext, is_owner
 from fractal.typescript.apply import apply
@@ -7,14 +8,27 @@ from fractal.typescript.feature_inference import infer
 from fractal.typescript.scan import discover as discover_typescript
 
 
+def _project(context: ScanContext) -> Path:
+    if context.args.automatic:
+        common = context.root / commonpath(context.files)
+        for parent in common.parents if len(context.files) == 1 else (common, *common.parents):
+            if parent == context.directory:
+                break
+            if any((parent / name).exists() or (parent / name).is_symlink()
+                   for name in ("tsconfig.json", "jsconfig.json")) or any(parent.glob("next.config.*")):
+                return parent
+    return context.directory
+
+
 def discover(context: ScanContext) -> Discovery:
     bundle = context.args.bundle_analysis
+    project = _project(context)
     scanned = discover_typescript(
-        context.root, context.directory, context.files,
+        context.root, project, context.files,
         snapshot=context.snapshot, collect_symbols=bundle is not None,
-        linked_files=context.linked_files,
+        linked_files=context.linked_files, automatic=context.args.automatic,
     )
-    directory = context.directory.relative_to(context.root)
+    directory = project.relative_to(context.root)
     roots = dict.fromkeys(context.files, directory.as_posix())
     result = Discovery(roots, scanned["edges"], scanned["diagnostics"])
     if bundle is not None:

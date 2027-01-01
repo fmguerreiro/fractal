@@ -3,14 +3,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from copy import copy
 from pathlib import Path
 
-from fractal import code_graph, rewrite
+from fractal import code_graph, detect, rewrite
 from fractal.inventory import list_sources
-from fractal.language import ScanContext
+from fractal.language import Discovery, ScanContext
 from fractal.placement import plan
 from fractal.registry import LANGUAGES
 from fractal.terraform.run import run as run_terraform
+
+
+def select_language(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.language not in LANGUAGES and args.language not in ("terraform", "auto"):
+        if args.directory is not None:
+            parser.error(f"unknown language: {args.language}")
+        args.directory, args.language = args.language, "auto"
+    if args.directory is None:
+        args.directory = "."
+    args.automatic = args.language == "auto"
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -18,8 +29,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--diff", action="store_true", help="Show validated source edits without writing them")
     mode.add_argument("--apply", action="store_true", help="Apply validated moves and reference edits")
-    parser.add_argument("language", choices=(*LANGUAGES, "terraform"))
-    parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
+    parser.add_argument("language", nargs="?", default="auto",
+                        help="Language or directory (default: auto). Languages: " + ", ".join((*LANGUAGES, "terraform")))
+    parser.add_argument("directory", nargs="?", help="Checkout-relative source directory")
     parser.add_argument("--source-root", action="append", default=[], metavar="PATH",
                         help="Python import root relative to the checkout; repeat to override discovery")
     parser.add_argument("--policy", type=Path, help="Optional JSON placement policy for code scans")
@@ -33,14 +45,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="Mark a Terraform module as private; repeat for more modules")
     parser.add_argument("--recommend", action="store_true",
                         help="Review Terraform resource grouping and repeated components")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    select_language(parser, args)
+    args.directory = Path(args.directory)
+    return args
 
 
 def _check_options(args: argparse.Namespace) -> None:
-    if args.infer_features and (args.language not in LANGUAGES or LANGUAGES[args.language].infer is None
-                                or args.policy is not None):
+    if args.infer_features and (args.language not in ("auto", "typescript") or args.policy is not None):
         raise ValueError("--infer-features requires a TypeScript scan without --policy")
-    if args.recommend and args.language != "terraform":
+    if args.recommend and args.language not in ("auto", "terraform"):
         raise ValueError("--recommend requires Terraform")
     if args.bundle_analysis is not None and args.language != "typescript":
         raise ValueError("--bundle-analysis requires a TypeScript scan")
@@ -64,24 +78,12 @@ def _scan_terraform(root: Path, directory: Path, args: argparse.Namespace) -> di
     return report
 
 
-def _scan_code(root: Path, directory: Path, args: argparse.Namespace, snapshot: bool) -> dict:
-    if args.allow_move or (args.source_root and args.language != "python"):
-        raise ValueError("--allow-move requires Terraform; --source-root requires Python")
+def _scan_code(context: ScanContext, policy: dict, diagnostics: list[dict]) -> tuple[dict, Discovery]:
+    args = context.args
     language = LANGUAGES[args.language]
-    before = None
-    if args.diff or args.apply:
-        files, before = rewrite.capture(root, language, args.policy)
-        diagnostics, linked_files = [], []
-    else:
-        files, diagnostics, linked_files = list_sources(
-            root, directory, language.extensions, follow_links=args.bundle_analysis is not None)
-    if not files:
-        raise ValueError(f"no {args.language} source files under {directory.relative_to(root)}")
-    context = ScanContext(root, directory, files, snapshot, linked_files, args)
+    if not context.files:
+        raise ValueError(f"no {args.language} source files under {context.directory.relative_to(context.root)}")
     discovery = language.discover(context)
-    policy = code_graph.load_policy(root / args.policy if args.policy is not None else None)
-    if before is not None and policy.get("sharedHomes"):
-        raise ValueError("sharedHomes requires an updated policy after moving; use a preview scan")
     graph, inference = code_graph.build(discovery, policy, language, args.infer_features)
     report = {"graph": graph, "preview": plan(graph),
               "diagnostics": _sort_diagnostics(diagnostics + discovery.diagnostics)}
@@ -89,41 +91,138 @@ def _scan_code(root: Path, directory: Path, args: argparse.Namespace, snapshot: 
         report["inference"] = inference
     if discovery.extra_report is not None:
         report.update(discovery.extra_report())
+    return report, discovery
+
+
+def _summary(found: detect.Detection) -> dict:
+    languages = {name: {"files": len(found.languages[name]), "missing": detect.missing(name), "scanner": scanner}
+                 for scanner, names in found.scanners().items() for name in names}
+    return {"languages": languages, "diagnostics": _sort_diagnostics(found.diagnostics)}
+
+
+def _options(args: argparse.Namespace, name: str) -> argparse.Namespace:
+    if args.language != "auto":
+        return args
+    selected = copy(args)
+    selected.language = name
+    selected.infer_features = args.infer_features and name == "typescript"
+    if name != "python":
+        selected.source_root = []
+    if name == "terraform":
+        selected.policy = None
+    return selected
+
+
+def _require_rewrite(name: str) -> None:
+    if name not in LANGUAGES or LANGUAGES[name].rewrite is None:
+        raise ValueError(f"{name} does not support --diff or --apply from a scan")
+
+
+def _run(root: Path, directory: Path, args: argparse.Namespace, snapshot: bool) -> dict:
+    found = detect.detect(root, directory) if args.language == "auto" else None
+    groups = found.scanners() if found else {args.language: [args.language]}
+    result = _summary(found) if found else {}
+    reports, errors = {}, {}
+    writing = args.diff or args.apply
+    if found:
+        for enabled, name in ((args.infer_features, "typescript"), (args.source_root, "python"),
+                              (args.recommend or args.allow_move, "terraform")):
+            if enabled and name not in groups:
+                raise ValueError(f"no {name} sources detected for the requested options")
+    elif args.language != "terraform" and (args.allow_move or (args.source_root and args.language != "python")):
+        raise ValueError("--allow-move requires Terraform; --source-root requires Python")
+
+    before = None
+    plans = []
+    if writing:
+        if found and found.diagnostics:
+            raise ValueError(f"{found.diagnostics[0]['file']}: symbolic path not scanned")
+        if not groups:
+            raise ValueError("no supported source files to rewrite")
+        if found:
+            for name in groups:
+                _require_rewrite(name)
+        languages = [LANGUAGES[name] for name in groups]
+        before = rewrite.capture(root, languages, args.policy)
+    policy = None
+    for name, names in groups.items():
+        selected = _options(args, name)
+        try:
+            if found:
+                missing = {dep for item in names for dep in result["languages"][item]["missing"]}
+                if missing:
+                    raise ValueError("missing " + ", ".join(sorted(missing)))
+            if name == "terraform":
+                reports[name] = _scan_terraform(root, directory, selected)
+                continue
+            if policy is None:
+                policy = code_graph.load_policy(root / args.policy if args.policy is not None else None)
+                if writing and policy.get("sharedHomes"):
+                    raise ValueError("sharedHomes requires an updated policy after moving; use a preview scan")
+            extensions = LANGUAGES[name].extensions
+            diagnostics, linked = [], []
+            if before is not None:
+                files = sorted(file for file in before if file.endswith(extensions))
+            elif found:
+                files = [file for file in found.files if file.endswith(extensions)]
+            else:
+                files, diagnostics, linked = list_sources(
+                    root, directory, extensions, follow_links=args.bundle_analysis is not None)
+            context = ScanContext(root, directory, files, snapshot, linked, selected)
+            reports[name], discovery = _scan_code(context, policy, diagnostics)
+            if writing:
+                plans.append(rewrite.prepare(context, discovery, reports[name]))
+        except (OSError, SyntaxError, ValueError) as error:
+            if not found or writing:
+                raise
+            errors[name] = str(error)
     if before is not None:
-        rewrite.execute(context, discovery, before, report, policy, language)
-    return report
+        for name, diff in rewrite.execute(plans, before, policy, found).items():
+            reports[name]["diff"] = diff
+    if not found:
+        return reports[args.language]
+    return {**result, "reports": reports, "errors": errors}
+
+
+def _directory(root: Path, path: Path) -> Path:
+    directory = (root / path).absolute()
+    if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
+        raise ValueError("scan directory must be a real directory inside the checkout")
+    return directory
 
 
 def report(root: Path, args: argparse.Namespace, snapshot: bool = False) -> dict:
     """Scan below root; a snapshot scan reads nothing outside it."""
     root = root.resolve()
     _check_options(args)
-    directory = (root / args.directory).absolute()
-    if directory.resolve() != directory or not directory.is_relative_to(root) or not directory.is_dir():
-        raise ValueError("scan directory must be a real directory inside the checkout")
+    directory = _directory(root, args.directory)
     if args.diff or args.apply:
         if snapshot or directory != root or args.policy is None:
             raise ValueError("--diff and --apply require a full checkout scan with --policy")
         checkout = next((p for p in (root, *root.parents) if (p / ".git").exists()), root)
         if checkout != root:
             raise ValueError(f"run --diff or --apply from the checkout root: {checkout}")
-        if args.language not in LANGUAGES or LANGUAGES[args.language].rewrite is None:
-            raise ValueError(f"{args.language} does not support --diff or --apply from a scan")
+        if args.language != "auto":
+            _require_rewrite(args.language)
         if sys.platform == "win32":
             raise ValueError("scan rewrites require POSIX file locking")
         from fractal.transaction import locked
         with locked(root, recover=args.apply):
-            return _scan_code(root, directory, args, snapshot)
-    if args.language == "terraform":
-        return _scan_terraform(root, directory, args)
-    return _scan_code(root, directory, args, snapshot)
+            return _run(root, directory, args, snapshot)
+    return _run(root, directory, args, snapshot)
 
 
-def main(argv: list[str]) -> int:
-    args = parse_args(argv)
+def main(argv: list[str], *, detect_only: bool = False) -> int:
+    root = Path.cwd()
     try:
-        print(json.dumps(report(Path.cwd(), args), indent=2))
+        if detect_only:
+            parser = argparse.ArgumentParser(prog="fractal detect", description="List languages without running scanners.")
+            parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
+            result = _summary(detect.detect(root, _directory(root, parser.parse_args(argv).directory)))
+        else:
+            result = report(root, parse_args(argv))
+        print(json.dumps(result, indent=2))
+        return 2 if result.get("errors") else 0
     except (OSError, SyntaxError, ValueError) as error:
         print(f"fractal: {error}", file=sys.stderr)
         return 2
-    return 0

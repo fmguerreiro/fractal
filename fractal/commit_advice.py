@@ -10,8 +10,9 @@ import tempfile
 from pathlib import Path
 from typing import BinaryIO
 
-from fractal import scan
+from fractal import detect, scan
 from fractal.code_graph import policy_path, within
+from fractal.inventory import EXCLUDED_DIRS
 from fractal.registry import LANGUAGES
 from fractal.terraform.scan import CONFIG_SUFFIXES, MOCK_SUFFIXES, TEST_SUFFIXES
 
@@ -189,11 +190,76 @@ def _advise(args: argparse.Namespace, directory: str, snapshot: Path, changed: s
         raise ValueError(f"{args.language.capitalize()} commit advice requires --policy")
     for root in args.source_root:
         options.extend(("--source-root", policy_path(root)))
-    report = scan.report(snapshot, scan.parse_args(options), snapshot=True)
+    parsed = scan.parse_args(options)
+    parsed.automatic = args.automatic
+    report = scan.report(snapshot, parsed, snapshot=True)
     if args.language == "terraform":
         _terraform_advice(report["recommendations"], changed)
     else:
         _code_advice(report, changed)
+
+
+def _detection(snapshot: Path, directory: str):
+    snapshot = snapshot.resolve()
+    path = snapshot / directory
+    if any(part in EXCLUDED_DIRS for part in Path(directory).parts) or not path.is_dir() or path.resolve() != path:
+        return None
+    return detect.detect(snapshot, path)
+
+
+def _auto_advice(args: argparse.Namespace, directory: str, snapshot: Path, previous: Path | None,
+                 changed: set[str]) -> int:
+    current = _detection(snapshot, directory)
+    old = _detection(previous, directory) if previous is not None else None
+    groups = {}
+    for found in (current, old):
+        if found is None:
+            continue
+        changed_files = changed.intersection(found.files)
+        for representative, names in found.scanners().items():
+            key = "terraform" if representative == "terraform" else LANGUAGES[representative].discover
+            group = groups.setdefault(key, {"names": set(), "files": set(), "current": None})
+            group["names"].update(names)
+            suffixes = _SUFFIXES[representative]
+            group["files"].update(path for path in changed_files if path.endswith(suffixes))
+            if found is current:
+                group["current"] = names
+
+    failures = 0
+    affected = False
+    for group in sorted(groups.values(), key=lambda item: sorted(item["names"])):
+        touched = group["files"]
+        if not touched:
+            continue
+        affected = True
+        label = ", ".join(sorted(group["names"]))
+        _say(f"{label}:")
+        names = group["current"]
+        if not names:
+            _say("no source files remain to scan")
+            continue
+        language = names[0]
+        if language != "terraform" and args.policy is None and LANGUAGES[language].infer is None:
+            _say(f"check did not run: {label} commit advice requires --policy")
+            failures += 1
+            continue
+        missing = [(name, dependency) for name in names for dependency in detect.missing(name)]
+        if missing:
+            _say("check did not run: missing " + ", ".join(f"{name}: {dependency}" for name, dependency in missing))
+            failures += 1
+            continue
+        options = argparse.Namespace(**{**vars(args), "language": language,
+                                        "policy": None if language == "terraform" else args.policy,
+                                        "source_root": args.source_root if language == "python" else []})
+        try:
+            _advise(options, directory, snapshot, touched)
+        except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
+            detail = os.fsdecode(error.stderr).strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
+            _say(f"check did not run: {detail}")
+            failures += 1
+    if not affected:
+        _say(_nothing_to_check(args, directory))
+    return int(bool(failures))
 
 
 def _nothing_to_check(args: argparse.Namespace, directory: str) -> str:
@@ -206,8 +272,8 @@ def _nothing_to_check(args: argparse.Namespace, directory: str) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="fractal check-commit",
                                      description="Advise on layout in a proposed Git commit without changing its files.")
-    parser.add_argument("language", choices=_SUFFIXES)
-    parser.add_argument("directory", nargs="?", default=".", help="Checkout-relative source directory")
+    parser.add_argument("language", nargs="?", default="auto", help="Language or checkout-relative directory (default: auto)")
+    parser.add_argument("directory", nargs="?", help="Checkout-relative source directory")
     parser.add_argument("--policy", help="Checkout-relative policy in the proposed commit; required for languages without inference")
     parser.add_argument("--source-root", action="append", default=[], help="Python import root in the proposed commit")
     candidate = parser.add_mutually_exclusive_group()
@@ -215,6 +281,7 @@ def main(argv: list[str]) -> int:
                            "commit where it diverged from REV, instead of checking the index")
     candidate.add_argument("--patch", action="store_true", help="Read a Git patch from stdin and check it against HEAD")
     args = parser.parse_args(argv)
+    scan.select_language(parser, args)
     try:
         directory = policy_path(args.directory)
         if Path.cwd() != Path(os.fsdecode(_git("rev-parse", "--show-toplevel").stdout.rstrip(b"\n"))).resolve():
@@ -225,14 +292,23 @@ def main(argv: list[str]) -> int:
             scratch = Path(temporary)
             env = _candidate_env(scratch)
             tree = _candidate_tree(head, args, env)
+            suffixes = detect.SUFFIXES if args.language == "auto" else _SUFFIXES[args.language]
             changed = {path for path in _changed_paths(base, tree, env)
-                       if path.endswith(_SUFFIXES[args.language]) and within(path, directory)}
+                       if path.endswith(suffixes) and within(path, directory)}
             if not changed:
                 _say(_nothing_to_check(args, directory))
                 return 0
             snapshot = scratch / "snapshot"
             snapshot.mkdir()
             _snapshot(tree, snapshot, env)
+            if args.language == "auto":
+                previous = None
+                if base and any((snapshot / path).is_symlink() or not (snapshot / path).is_file()
+                                for path in changed):
+                    previous = scratch / "previous"
+                    previous.mkdir()
+                    _snapshot(base, previous, env)
+                return _auto_advice(args, directory, snapshot, previous, changed)
             _advise(args, directory, snapshot, changed)
     except subprocess.CalledProcessError as error:
         _say(f"commit layout check did not run: {os.fsdecode(error.stderr).strip()}")

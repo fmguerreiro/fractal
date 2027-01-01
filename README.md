@@ -57,6 +57,10 @@ python3 examples/demo.py after
 Run Fractal from the root of your project's checkout, replacing `web`, `backend` or `infra` with your source directory:
 
 ```sh
+# Detect supported languages and preview each scanner
+fractal scan
+fractal detect web
+
 # Next.js App Router: infer features and preview moves
 fractal scan typescript web --infer-features
 
@@ -74,6 +78,8 @@ fractal check-commit typescript web
 ```
 
 An import doesn't prove who owns a file, so you decide what can move. Without `--infer-features`, `--policy` or `--allow-move`, a scan proposes no moves. A [policy](docs/reference.md#preview-moves-with-a-policy) is a short JSON file.
+
+Automatic scans group languages that share a scanner and report missing scanner dependencies. Use `fractal scan [dir]` or `fractal scan auto [dir]` to preview, and `fractal detect [dir]` to see detection without running scanners. See [automatic detection](docs/reference.md#automatic-detection) for ambiguity, errors and rewrite limits.
 
 In Python, files used only by `login.py` go in `_login/`, because a `login/` folder would share its import name.
 

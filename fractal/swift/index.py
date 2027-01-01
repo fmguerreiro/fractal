@@ -21,15 +21,21 @@ _CALLBACK = ctypes.CFUNCTYPE(ctypes.c_bool, _PTR, _PTR)
 _UNIT_CALLBACK = ctypes.CFUNCTYPE(ctypes.c_bool, _PTR, _String)
 
 
-def _library():
+def library_path() -> Path:
     try:
         info = subprocess.run(['swiftc', '-print-target-info'], check=True, capture_output=True,
                               text=True, timeout=30)
         libdir = Path(json.loads(info.stdout)['paths']['runtimeResourcePath']).parent
-        path = next(path for path in (libdir / 'libIndexStore.dylib', libdir / 'libIndexStore.so')
+        return next(path for path in (libdir / 'libIndexStore.dylib', libdir / 'libIndexStore.so')
                     if path.is_file())
-        lib = ctypes.CDLL(str(path))
-    except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError) as error:
+        raise ValueError(f'Swift index store library unavailable: {error}') from error
+
+
+def _library():
+    try:
+        lib = ctypes.CDLL(str(library_path()))
+    except OSError as error:
         raise ValueError(f'Swift index store library unavailable: {error}') from error
     signatures = {
         'store_create': (_PTR, [ctypes.c_char_p, ctypes.POINTER(_PTR)]),

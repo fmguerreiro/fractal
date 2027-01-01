@@ -31,6 +31,10 @@ def list_sources(root: Path, directory: Path, suffixes: tuple[str, ...], *,
     linked_files = set()
     walked = set()
     pending = [directory]
+    compound_suffixes = tuple(suffix for suffix in suffixes if suffix.count(".") > 1)
+    def matches(name: str) -> bool:
+        return Path(name).suffix in suffixes or name.endswith(compound_suffixes)
+
     excluded = EXCLUDED_DIRS - {"build", "dist", "coverage", "venv"} if check_excluded else EXCLUDED_DIRS
     for start in pending:
         for parent, dirs, names in os.walk(start, onerror=fail):
@@ -43,14 +47,14 @@ def list_sources(root: Path, directory: Path, suffixes: tuple[str, ...], *,
                     continue
                 walked.add(identity)
             dirs[:] = sorted(set(dirs) - excluded)
-            for name in [*dirs, *(name for name in sorted(names) if name in filenames or Path(name).suffix in suffixes)]:
+            for name in [*dirs, *(name for name in sorted(names) if name in filenames or matches(name))]:
                 path = base / name
                 relative = path.relative_to(root).as_posix()
                 if path.is_symlink():
                     target = _linked_target(root, path) if follow_links else None
                     if target is not None and target.is_dir():
                         pending.append(target)
-                    elif target is not None and target.suffix in suffixes and target.is_file():
+                    elif target is not None and matches(target.name) and target.is_file():
                         linked_files.add(target.relative_to(root).as_posix())
                     else:
                         diagnostics.append({"file": relative, "line": 1, "reason": "symbolic path not scanned"})

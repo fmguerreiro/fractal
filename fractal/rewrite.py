@@ -9,10 +9,11 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fractal import code_graph
+from fractal import code_graph, detect
 from fractal.inventory import EXCLUDED_DIRS, list_sources
 from fractal.language import Discovery, Language, Rewrite, ScanContext
 from fractal.placement import plan as placement
+from fractal.registry import LANGUAGES
 
 Snapshot = dict[str, tuple[bytes, int]]
 
@@ -23,12 +24,13 @@ def _reject(diagnostics: list[dict[str, Any]]) -> None:
         raise ValueError(f"{first['file']}:{first['line']}: {first['reason']}")
 
 
-def capture(root: Path, language: Language, policy: Path) -> tuple[list[str], Snapshot]:
+def capture(root: Path, languages: list[Language], policy: Path) -> Snapshot:
     path = root / policy
     if path.resolve() != path or not path.is_relative_to(root):
         raise ValueError("rewrite policy must be a regular file inside the checkout")
-    names, diagnostics, _ = list_sources(root, root, language.extensions, filenames=language.manifests,
-                                         check_excluded=True)
+    extensions = tuple(ext for language in languages for ext in language.extensions)
+    manifests = tuple(name for language in languages for name in language.manifests)
+    names, diagnostics, _ = list_sources(root, root, extensions, filenames=manifests, check_excluded=True)
     _reject(diagnostics)
     relative = path.relative_to(root).as_posix()
     if relative in names:
@@ -40,7 +42,7 @@ def capture(root: Path, language: Language, policy: Path) -> tuple[list[str], Sn
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError(f"expected a regular, unlinked file: {name}")
         snapshot[name] = file.read_bytes(), stat.S_IMODE(info.st_mode)
-    return [name for name in names if name.endswith(language.extensions)], snapshot
+    return snapshot
 
 
 def _check_paths(plan: Rewrite) -> None:
@@ -90,23 +92,17 @@ def _references(discovery: Discovery, units: dict[str, str], moves: dict[str, st
     return result
 
 
-def _validate(plan: Rewrite, after: Snapshot, language: Language, policy: dict[str, Any]) -> None:
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch).resolve()
-        for file, (data, _) in after.items():
-            path = root / file
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open('xb') as stream:
-                stream.write(data)
-        files = sorted(plan.destination(name) for name in plan.context.files)
-        staged = ScanContext(root, root, files, True, [], plan.context.args)
-        checked = language.discover(staged)
-        _reject(checked.diagnostics)
-        if _references(plan.discovery, plan.units, plan.moves) != _references(checked, {}, {}):
-            raise ValueError("rewritten references no longer match the original dependencies")
-        graph, _ = code_graph.build(checked, policy, language, False)
-        if placement(graph)['moves']:
-            raise ValueError("proposed layout is not stable under this policy")
+def _validate(plan: Rewrite, root: Path, policy: dict[str, Any]) -> None:
+    language = LANGUAGES[plan.context.args.language]
+    files = sorted(plan.destination(name) for name in plan.context.files)
+    staged = ScanContext(root, root, files, True, [], plan.context.args)
+    checked = language.discover(staged)
+    _reject(checked.diagnostics)
+    if _references(plan.discovery, plan.units, plan.moves) != _references(checked, {}, {}):
+        raise ValueError("rewritten references no longer match the original dependencies")
+    graph, _ = code_graph.build(checked, policy, language, False)
+    if placement(graph)['moves']:
+        raise ValueError("proposed layout is not stable under this policy")
 
 
 def _diff(plan: Rewrite, before: Snapshot, after: Snapshot) -> str:
@@ -122,29 +118,63 @@ def _diff(plan: Rewrite, before: Snapshot, after: Snapshot) -> str:
     return ''.join(lines)
 
 
-def execute(context: ScanContext, discovery: Discovery, before: Snapshot,
-            report: dict[str, Any], policy: dict[str, Any], language: Language) -> None:
-    from fractal.transaction import publish
-
+def prepare(context: ScanContext, discovery: Discovery, report: dict[str, Any]) -> Rewrite:
     _reject(discovery.diagnostics)
     units = {move['from']: move['to'] for move in report['preview']['moves']}
     plan = Rewrite(context, discovery, units)
-    if not units:
-        report['diff'] = ''
-        return
-    _check_paths(plan)
-    assert language.rewrite is not None
-    language.rewrite(plan)
-    changed = plan.moves.keys() | plan.edits.keys()
-    originals = {file: before[file] for file in changed}
-    updates = {plan.destination(file): (plan.render(file, data), mode)
-               for file, (data, mode) in originals.items()}
-    after = {file: value for file, value in before.items() if file not in changed}
-    after.update(updates)
-    _validate(plan, after, language, policy)
-    if capture(context.root, language, context.args.policy)[1] != before:
+    if units:
+        _check_paths(plan)
+        rewrite = LANGUAGES[context.args.language].rewrite
+        assert rewrite is not None
+        rewrite(plan)
+    return plan
+
+
+def _stage(root: Path, snapshot: Snapshot, omitted: Snapshot) -> None:
+    for file, (data, _) in snapshot.items():
+        if file not in omitted:
+            path = root / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open('xb') as stream:
+                stream.write(data)
+
+
+def execute(plans: list[Rewrite], before: Snapshot, policy: dict[str, Any],
+            found: detect.Detection | None) -> dict[str, str]:
+    from fractal.transaction import publish
+
+    context = plans[0].context
+    originals: Snapshot = {}
+    updates: Snapshot = {}
+    diffs = {}
+    for plan in plans:
+        changed = plan.moves.keys() | plan.edits.keys()
+        sources = {file: before[file] for file in changed}
+        if changed & originals.keys():
+            raise ValueError("multiple scanners would rewrite the same file")
+        for file, (data, mode) in sources.items():
+            destination = plan.destination(file)
+            if destination in updates:
+                raise ValueError(f"conflicting rewrite destination: {destination}")
+            updates[destination] = plan.render(file, data), mode
+        originals.update(sources)
+        diffs[plan.context.args.language] = _diff(plan, sources, updates)
+    if not originals:
+        return diffs
+
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        _stage(root, before, originals)
+        _stage(root, updates, {})
+        for plan in plans:
+            _validate(plan, root, policy)
+    languages = [LANGUAGES[plan.context.args.language] for plan in plans]
+    if (found is not None and detect.detect(context.root, context.root) != found
+            or capture(context.root, languages, context.args.policy) != before):
         raise ValueError("source inventory or policy changed during rewrite")
-    _check_paths(plan)
-    report['diff'] = _diff(plan, originals, updates)
+    for plan in plans:
+        _check_paths(plan)
     if context.args.apply:
-        publish(context.root, originals, updates, prune=units if discovery.members else ())
+        prune = [unit for plan in plans if plan.discovery.members for unit in plan.units]
+        publish(context.root, originals, updates, prune=prune)
+    return diffs

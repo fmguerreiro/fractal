@@ -1,4 +1,7 @@
+import argparse
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
@@ -6,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 CLI = Path(__file__).resolve().parents[1] / "fractal_planner.py"
@@ -197,6 +201,173 @@ class CommitAdviceTests(unittest.TestCase):
         upstream = self.git("rev-parse", "HEAD").strip()
         self.git("checkout", "--quiet", "--detach", branch)
         self.assertIn("nothing to check", self.check("terraform", "infra", "--base", upstream))
+
+    def test_auto_uses_staged_sources_policy_and_directory(self):
+        self.put("app/__init__.py", "")
+        self.put("app/screen.py", "from .support.form import form\n")
+        self.put("app/other.py", "from .support.form import form\n")
+        self.put("app/support/form.py", "form = 1\n")
+        self.put("other/ignored.rb", "VALUE = 1\n")
+        self.put("layout.json", '{"features": {".": ["app"]}}')
+        self.baseline()
+        self.put("app/support/form.py", "form = 2\n")
+        self.git("add", "--", "app/support/form.py")
+        self.put("app/screen.py", "")
+        self.put("layout.json", "not JSON")
+        self.put("other/ignored.rb", "VALUE = 2\n")
+        advice = self.check("app", "--policy", "layout.json", "--source-root", ".")
+        self.assertIn("python:", advice)
+        self.assertIn("app/support/form.py -> app/form.py", advice)
+        self.assertNotIn("ruby:", advice)
+        self.assertIn("python:", self.check("auto", "app", "--policy", "layout.json", "--source-root", "."))
+
+    def test_auto_notifies_missing_policy_and_ignores_excluded_files(self):
+        self.put("app/main.py", "value = 1\n")
+        self.put("app/file.rb", "VALUE = 1\n")
+        self.put("app/node_modules/ignored.py", "value = 1\n")
+        self.baseline()
+        self.put("app/main.py", "value = 2\n")
+        self.put("app/file.rb", "VALUE = 2\n")
+        self.put("app/node_modules/ignored.py", "value = 2\n")
+        self.git("add", "-f", "--", "app")
+        advice = self.check(exit_code=1)
+        self.assertIn("python commit advice requires --policy", advice)
+        self.assertIn("ruby commit advice requires --policy", advice)
+        self.assertNotIn("ignored.py", advice)
+        self.assertIn("nothing to check", self.check("app/node_modules"))
+
+    def test_auto_deletion_and_base_use_proposed_tree(self):
+        self.put("app/one.py", "value = 1\n")
+        self.put("app/two.py", "value = 2\n")
+        self.baseline()
+        self.git("rm", "--", "app/one.py")
+        advice = self.check("auto", "app", exit_code=1)
+        self.assertIn("python commit advice requires --policy", advice)
+        self.git("reset", "--quiet", "HEAD", "--", "app/one.py")
+        self.assertIn("nothing to check", self.check("auto", "app"))
+        self.assertIn("python commit advice requires --policy",
+                      self.check("auto", "app", "--base", "HEAD", exit_code=1))
+
+    @unittest.skipUnless(shutil.which("node"), "TypeScript advice requires Node.js")
+    def test_auto_patch_uses_selected_snapshot_and_infers_typescript(self):
+        self.put("web/tsconfig.json", "{}")
+        self.put("web/app/page.tsx", 'export { screen } from "../components/account/screen";')
+        self.put(SCREEN, 'export { form as screen } from "./form";')
+        self.put(FORM, 'export const form = "old";')
+        self.put("app/main.py", "value = 1\n")
+        self.baseline()
+        self.put("app/main.py", "value = 2\n")
+        self.git("add", "--", "app/main.py")
+        self.put(FORM, 'export const form = "selected";')
+        patch = self.git("diff", "--no-ext-diff", "--no-color", "HEAD", "--", FORM)
+        advice = self.check("auto", patch=patch)
+        self.assertIn("typescript:", advice)
+        self.assertIn(f"{FORM} -> web/components/account/screen/form.tsx", advice)
+        self.assertNotIn("python:", advice)
+        self.assertIn("python commit advice requires --policy", self.check(exit_code=1))
+
+    @unittest.skipUnless(shutil.which("go"), "Terraform advice requires Go")
+    def test_auto_terraform_runs_with_code_policy_and_source_root(self):
+        self.put("infra/feature.tf", 'resource "example_identity" "ci" {}\n'
+                 'resource "example_role" "ci" { identity = example_identity.ci.id }\n')
+        self.put("infra/new.tf", 'resource "example_key" "ci" { identity = example_identity.ci.id }\n')
+        self.put("layout.json", "{}")
+        self.baseline()
+        self.put("infra/new.tf", 'resource "example_key" "ci" { identity = example_identity.ci.id }\n# changed\n')
+        self.git("add", "--", "infra/new.tf")
+        advice = self.check("auto", "--policy", "layout.json", "--source-root", ".")
+        self.assertIn("terraform:", advice)
+        self.assertIn("consider grouping", advice)
+
+    @unittest.skipUnless(shutil.which("node"), "TypeScript advice requires Node.js")
+    def test_auto_reports_scanner_failure_and_continues_other_languages(self):
+        self.put("web/tsconfig.json", '{"extends": "./missing.json"}')
+        self.put("web/main.ts", "export const value = 1;")
+        self.put("app/main.py", "value = 1\n")
+        self.git("add", "--", "web", "app")
+        advice = self.check(exit_code=1)
+        self.assertIn("python commit advice requires --policy", advice)
+        self.assertIn("typescript:", advice)
+        self.assertIn("check did not run", advice)
+        self.assertIn("missing.json", advice)
+
+    @unittest.skipUnless(shutil.which("node"), "TypeScript advice requires Node.js")
+    def test_auto_component_scanner_detects_changed_auxiliary_typescript(self):
+        self.put("app/view.vue", '<script setup>import "./helper";</script>\n')
+        self.put("app/helper.ts", "export const value = 1;")
+        self.baseline()
+        self.put("app/helper.ts", "export const value = 2;")
+        self.git("add", "--", "app/helper.ts")
+        advice = self.check(exit_code=1)
+        self.assertIn("vue commit advice requires --policy", advice)
+        self.assertIn("typescript:", advice)
+
+    def test_auto_missing_dependency_does_not_stop_other_scanners(self):
+        from fractal import commit_advice
+
+        self.put("app/main.py", "value = 1\n")
+        self.put("app/main.ts", "export const value = 1;\n")
+        self.put("layout.json", "{}")
+        args = argparse.Namespace(policy="layout.json", source_root=[], automatic=True,
+                                  language="auto", base=None, patch=False)
+        output = io.StringIO()
+        with (patch.object(commit_advice.detect, "missing",
+                           side_effect=lambda name: ["Node.js"] if name == "typescript" else []),
+              contextlib.redirect_stderr(output)):
+            result = commit_advice._auto_advice(args, ".", self.root.resolve(), None,
+                                                {"app/main.py", "app/main.ts"})
+        self.assertEqual(result, 1)
+        self.assertIn("missing typescript: Node.js", output.getvalue())
+        self.assertIn("python:", output.getvalue())
+        self.assertIn("no suggestions", output.getvalue())
+
+    def test_auto_source_replaced_by_directory_counts_as_deletion(self):
+        self.put("helper.py", "value = 1\n")
+        self.baseline()
+        self.git("rm", "helper.py")
+        self.put("helper.py/README.md", "notes\n")
+        self.git("add", "--all")
+        self.assertIn("no source files remain to scan", self.check())
+
+    @unittest.skipUnless(shutil.which("clang"), "C scans require Clang")
+    def test_auto_removing_last_cpp_source_needs_only_c_compiler(self):
+        self.put("app.cpp", "int a;\n")
+        self.put("lib.c", "int b;\n")
+        self.put("layout.json", "{}")
+        self.baseline()
+        self.git("rm", "app.cpp")
+        for tool in ("git", "clang"):
+            (self.root / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(self.root)
+        self.assertIn("no suggestions", self.check("--policy", "layout.json"))
+
+    def test_auto_reports_removed_last_source_without_failure(self):
+        self.put("app/main.py", "value = 1\n")
+        self.baseline()
+        self.git("rm", "--", "app/main.py")
+        advice = self.check()
+        self.assertIn("python:", advice)
+        self.assertIn("no source files remain to scan", advice)
+
+    @unittest.skipUnless(shutil.which("node"), "Component scans require Node.js")
+    def test_auto_shared_scanner_with_policy_runs_once(self):
+        self.put("app/first.vue", "<template><div /></template>\n")
+        self.put("app/second.svelte", "<div />\n")
+        self.put("layout.json", "{}")
+        self.git("add", "--", "app", "layout.json")
+        advice = self.check("auto", "--policy", "layout.json")
+        self.assertEqual(advice.count("no suggestions for"), 1)
+
+    def test_auto_shared_scanner_is_reported_once(self):
+        self.put("app/first.vue", "<template><div /></template>\n")
+        self.put("app/second.svelte", "<div />\n")
+        self.baseline()
+        self.put("app/first.vue", "<template><span /></template>\n")
+        self.put("app/second.svelte", "<span />\n")
+        self.git("add", "--", "app")
+        advice = self.check(exit_code=1)
+        self.assertIn("svelte, vue:", advice)
+        self.assertEqual(advice.count("requires --policy"), 1)
 
     def test_unusable_patches_fail_and_name_the_fix(self):
         self.put("infra/main.tf", "one\n")

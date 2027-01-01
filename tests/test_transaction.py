@@ -138,6 +138,15 @@ with t.locked(root, recover=True):
 '''
         self.assertEqual(self.child(code).returncode, 71)
         self.assertFalse(source.exists())
+        rejected = self.child('''
+import os, sys
+from fractal import scan
+os.chdir(sys.argv[1])
+sys.exit(scan.main(["python", "--apply", "--policy", "policy.json"]))
+''')
+        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+        self.assertFalse(source.exists())
+        self.assertEqual((self.root / 'new/file').read_bytes(), b'new')
         with self.assertRaisesRegex(ValueError, 'recovery'):
             with transaction.locked(self.root, recover=False):
                 pass
