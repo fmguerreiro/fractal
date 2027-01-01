@@ -27,7 +27,7 @@ def select_language(parser: argparse.ArgumentParser, args: argparse.Namespace) -
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="fractal scan", description="Discover dependencies and preview moves. Only --apply writes files.")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--diff", action="store_true", help="Show validated source edits without writing them")
+    mode.add_argument("--diff", action="store_true", help="Show validated code edits without writing them")
     mode.add_argument("--apply", action="store_true", help="Apply validated moves and reference edits")
     parser.add_argument("language", nargs="?", default="auto",
                         help="Language or directory (default: auto). Languages: " + ", ".join((*LANGUAGES, "terraform")))
@@ -42,7 +42,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--min-split-bytes", type=int, metavar="BYTES",
                         help="Minimum attributed client bytes on one page for a split candidate (default: 1024)")
     parser.add_argument("--allow-move", action="append", default=[], metavar="MODULE",
-                        help="Mark a Terraform module as private; repeat for more modules")
+                        help="Mark a checkout-relative Terraform module private; repeat for more modules. "
+                             "Use scan terraform --apply to write moves")
     parser.add_argument("--recommend", action="store_true",
                         help="Review Terraform resource grouping and repeated components")
     args = parser.parse_args(argv)
@@ -69,12 +70,14 @@ def _sort_diagnostics(diagnostics: list[dict]) -> list[dict]:
 def _scan_terraform(root: Path, directory: Path, args: argparse.Namespace) -> dict:
     if args.policy is not None or args.source_root:
         raise ValueError("--policy and --source-root are only for code scans")
-    found = run_terraform(root, directory, args.allow_move, False, args.recommend)
+    found = run_terraform(root, directory, args.allow_move, args.apply, args.recommend)
     report = {"graph": {key: found[key] for key in ("modules", "calls")},
               "preview": {key: found[key] for key in ("moves", "pinned")},
               "diagnostics": _sort_diagnostics(found["diagnostics"])}
     if args.recommend:
         report["recommendations"] = found["recommendations"]
+    if args.apply:
+        report["rewritten"] = found["rewritten"]
     return report
 
 
@@ -114,7 +117,9 @@ def _options(args: argparse.Namespace, name: str) -> argparse.Namespace:
 
 
 def _require_rewrite(name: str) -> None:
-    if name not in LANGUAGES or LANGUAGES[name].rewrite is None:
+    if name == "terraform":
+        raise ValueError("automatic rewrites cannot include Terraform; preview moves with scan terraform --allow-move MODULE")
+    if LANGUAGES[name].rewrite is None:
         raise ValueError(f"{name} does not support --diff or --apply from a scan")
 
 
@@ -197,17 +202,27 @@ def report(root: Path, args: argparse.Namespace, snapshot: bool = False) -> dict
     _check_options(args)
     directory = _directory(root, args.directory)
     if args.diff or args.apply:
-        if snapshot or directory != root or args.policy is None:
+        terraform = args.language == "terraform"
+        if snapshot:
+            raise ValueError("snapshot scans are read-only")
+        if terraform:
+            if args.diff:
+                raise ValueError("preview Terraform moves without --diff")
+            if args.recommend:
+                raise ValueError("--recommend cannot be combined with --apply")
+        elif directory != root or args.policy is None:
             raise ValueError("--diff and --apply require a full checkout scan with --policy")
+        elif args.language != "auto":
+            _require_rewrite(args.language)
         checkout = next((p for p in (root, *root.parents) if (p / ".git").exists()), root)
         if checkout != root:
             raise ValueError(f"run --diff or --apply from the checkout root: {checkout}")
-        if args.language != "auto":
-            _require_rewrite(args.language)
         if sys.platform == "win32":
             raise ValueError("scan rewrites require POSIX file locking")
         from fractal.transaction import locked
-        with locked(root, recover=args.apply):
+        with locked(root, recover=args.apply and not terraform):
+            if terraform:
+                return _scan_terraform(root, directory, args)
             return _run(root, directory, args, snapshot)
     return _run(root, directory, args, snapshot)
 

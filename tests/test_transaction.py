@@ -138,15 +138,18 @@ with t.locked(root, recover=True):
 '''
         self.assertEqual(self.child(code).returncode, 71)
         self.assertFalse(source.exists())
-        rejected = self.child('''
+        for args in (["python", "--apply", "--policy", "policy.json"], ["terraform", "--apply"]):
+            rejected = self.child(f'''
 import os, sys
 from fractal import scan
 os.chdir(sys.argv[1])
-sys.exit(scan.main(["python", "--apply", "--policy", "policy.json"]))
+sys.exit(scan.main({args!r}))
 ''')
-        self.assertEqual(rejected.returncode, 2, rejected.stderr)
-        self.assertFalse(source.exists())
-        self.assertEqual((self.root / 'new/file').read_bytes(), b'new')
+            self.assertEqual(rejected.returncode, 2, rejected.stderr)
+            if args[0] == "terraform":
+                self.assertIn("recovery", rejected.stderr)
+            self.assertFalse(source.exists())
+            self.assertEqual((self.root / 'new/file').read_bytes(), b'new')
         with self.assertRaisesRegex(ValueError, 'recovery'):
             with transaction.locked(self.root, recover=False):
                 pass

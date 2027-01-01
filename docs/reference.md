@@ -21,7 +21,7 @@ TypeScript and JavaScript scans need the [compiler install](../README.md#install
 
 Python reads source syntax without importing it. It recognizes a flat checkout or a conventional `src/` layout; repeat `--source-root` for nonstandard layouts. Scan paths, including source roots and policy entries, are relative to the project checkout.
 
-Code scans index references in tests as well as production files, but tests are observers: their references do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag unsupported or unresolved references; the scan does not verify third-party packages or detect every framework convention. Scan graphs are previews and cannot authorize writes; use a full-checkout policy scan or a separately checked graph to apply supported moves.
+Code scans index references in tests as well as production files, but tests are observers: their references do not decide where a dependency belongs. The graph contains resolved references between scanned files. Diagnostics flag unsupported or unresolved references; the scan does not verify third-party packages or detect every framework convention. Code scan graphs are previews and cannot authorize writes; use a full-checkout policy scan or a separately checked graph to apply supported moves.
 
 ### Automatic detection
 
@@ -236,15 +236,17 @@ Run from the Terraform project's checkout root. This mode requires Go 1.23 or ne
 ```sh
 fractal scan terraform infra
 fractal scan terraform infra --allow-move infra/modules/helper
-fractal infra --terraform --allow-move infra/modules/helper --apply
+fractal scan terraform infra --allow-move infra/modules/helper --apply
 fractal scan terraform infra --recommend
 ```
 
-The scan lists modules and local calls, including test calls. `--allow-move` marks a module as private and confirms that no external caller uses its current path. A private module with one production caller can move as a directory into that caller's `modules/`. Fractal rewrites local `source` strings throughout the checkout, including calls from tests, without changing module labels or resource addresses.
+The scan lists modules and local calls, including test calls. `--allow-move` marks a module as private and confirms that no external caller uses its current path. Without it, the scan proposes no moves. A private module with one production caller can move as a directory into that caller's `modules/`. Fractal rewrites local `source` strings throughout the checkout, including calls from tests, without changing module labels or resource addresses.
+
+Terraform moves require an explicit `terraform` scan with `--apply`; automatic scans cannot apply them. Unlike code rewrites, Terraform scans do not support `--diff`. The JSON report contains `graph`, `preview.moves`, `preview.pinned` and `diagnostics`; an apply report also has `rewritten`, a sorted list of changed source paths after relocation, or `[]` when nothing moves.
 
 Deployment roots, shared modules, and paths found in documentation or scripts stay put. Fractal refuses moves when it cannot verify paths, including dynamic file reads or indirect asset references that could change. It never runs Terraform, accesses a backend, or migrates state. Review the source diff, rerun `terraform init` for affected roots, then validate and inspect a Terraform plan before deploying.
 
-`--recommend` adds read-only resource grouping evidence and reviews connected components across sibling environment roots. Extraction suggestions require human review: candidate inputs, outputs, provider wiring, state addresses, instance keys, and lifecycle behavior are not verified. Incomplete or unsupported roots are reported instead of being recommended. The report contains names and locations, not configuration values; no Terraform commands run.
+`--recommend` adds read-only resource grouping evidence and reviews connected components across sibling environment roots; it cannot be combined with `--apply`. Extraction suggestions require human review: candidate inputs, outputs, provider wiring, state addresses, instance keys, and lifecycle behavior are not verified. Incomplete or unsupported roots are reported instead of being recommended. The report contains names and locations, not configuration values; no Terraform commands run.
 
 ## Add a file language
 

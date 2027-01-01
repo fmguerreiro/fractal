@@ -70,8 +70,9 @@ fractal scan python backend --policy layout.json
 # Ruby: preview moves using a policy
 fractal scan ruby backend --policy layout.json
 
-# Terraform: preview moving a module you know is private
+# Terraform: preview and apply a move for a module you know is private
 fractal scan terraform infra --allow-move infra/modules/helper
+fractal scan terraform infra --allow-move infra/modules/helper --apply
 
 # Review staged changes before committing
 fractal check-commit typescript web
@@ -90,7 +91,9 @@ fractal scan ruby . --policy layout.json --diff
 fractal scan ruby . --policy layout.json --apply
 ```
 
-Both commands return JSON with a `diff` string; only `--apply` writes project files. These commands reject policies with `sharedHomes`. Review the diff and run your project's tests afterwards. See [applying code moves](docs/reference.md#apply-code-moves) for supported language subsets and recovery. Scan graphs are previews and cannot authorize writes; alternatively, provide a separately [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript, or use [`--apply` for Terraform](docs/reference.md#terraform).
+Both commands return JSON with a `diff` string; only `--apply` writes project files. These commands reject policies with `sharedHomes`. Review the diff and run your project's tests afterwards. See [applying code moves](docs/reference.md#apply-code-moves) for supported language subsets and recovery. Code scan graphs are previews and cannot authorize writes; alternatively, provide a separately [checked graph](docs/reference.md#supply-your-own-graph) for Python or TypeScript.
+
+For Terraform, use an explicit `terraform` scan with `--apply`; automatic scans cannot apply its moves, and `--diff` is not supported. The report contains `graph`, `preview` and `diagnostics`; applying also reports `rewritten`, the sorted changed source paths after relocation. See [Terraform](docs/reference.md#terraform) for the move and review limits.
 
 ## More
 
